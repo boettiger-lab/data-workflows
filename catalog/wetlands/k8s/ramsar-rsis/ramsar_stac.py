@@ -5,7 +5,8 @@ wetlands-ramsar collection by ramsar-rsis-publish.yaml after the staged files ar
 
 Counts measured on the staged build with duckdb-geo, 2026-11-28 (source v6): 2,571 sites:
 1,658 RSIS boundary (7,468 parcels), 581 WDPA Ramsar record, 329 RSIS centroid, 3 RSIS site table
-point; 3 boundary rows of site 2599 without geometry. Hex counts are checked after the build.
+point; 3 boundary rows of site 2599 without geometry. Hex: 20,385,257 rows over 83 h0 partitions,
+2,571 sites, cover_frac NULL on exactly the 332 point sites.
 
 """
 import json
@@ -97,7 +98,7 @@ for key, new in (("ramsar-parquet", [n for n in NEW if n != "cover_frac"]),
         else:
             cols.append({"name": n, "type": t})
 if "partition:file_count" in c:
-    c["partition:file_count"] = 81
+    c["partition:file_count"] = 83
 c["updated"] = "2026-11-28T00:00:00Z"
 json.dump(c, open(path, "w"), indent=2, ensure_ascii=False)
 print("wetlands-ramsar updated")
