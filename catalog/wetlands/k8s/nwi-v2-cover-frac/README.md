@@ -18,6 +18,6 @@ Stage, each after the previous completes:
     kubectl apply -n geo-workflows -f configmap.yaml -f nwi-cover-frac-hex.yaml
     kubectl apply -n geo-workflows -f nwi-cover-frac-repartition.yaml
 
-Publish (after the all-clear and a check of the staged hex): copy `nwi-cover-frac/hex/` over
-`nwi-v2/hex/`, run `catalog/wetlands/k8s/nwi-v2/nwi-v2-checksums` equivalent, update the
-`wetlands-nwi` STAC (`cover_frac` column, hex asset text), then delete `nwi-cover-frac/`.
+Publish (after the all-clear): `nwi-cover-frac-publish.yaml` copies `nwi-cover-frac/hex/` over
+`nwi-v2/hex/`, writes checksums, applies `nwi_stac.py` with the publish guard and removes
+the staging prefix.
