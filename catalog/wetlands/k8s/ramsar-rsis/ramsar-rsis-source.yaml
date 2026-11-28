@@ -1,4 +1,5 @@
-# HAND-ROLLED: assembling RSIS boundaries, centroids and the site-details attributes is a
+# HAND-ROLLED: assembling RSIS boundaries, matched WDPA Ramsar records, centroids and the
+# site-details attributes is a
 # dataset-specific join the generator has no step for (#1074). Reads the download on the
 # rechunk-scratch PVC (ramsar-rsis-download.yaml) and writes the source GeoParquet to the unlinked
 # prefix s3://public-wetlands/ramsar-rsis-build/, which the generated workflow converts and hexes.
@@ -9,14 +10,14 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: ramsar-rsis-source
+  name: ramsar-rsis-source-v6
   namespace: geo-workflows
-  labels: {k8s-app: ramsar-rsis-source}
+  labels: {k8s-app: ramsar-rsis-source-v6}
 spec:
   backoffLimit: 1
   ttlSecondsAfterFinished: 604800
   template:
-    metadata: {labels: {k8s-app: ramsar-rsis-source}}
+    metadata: {labels: {k8s-app: ramsar-rsis-source-v6}}
     spec:
       restartPolicy: Never
       activeDeadlineSeconds: 7200
@@ -43,10 +44,11 @@ spec:
           set -euo pipefail
           python3 /script/build_source.py /scratch/ramsar-rsis-1074 /tmp/source.parquet
           rclone copyto /tmp/source.parquet nrp:public-wetlands/ramsar-rsis-build/source.parquet --retries 10
+          rclone copyto /tmp/source.parquet.matches.csv nrp:public-wetlands/ramsar-rsis-build/wdpa-matches.csv --retries 10
           echo OK
         resources:
-          requests: {cpu: '2', memory: 16Gi, ephemeral-storage: 10Gi}
-          limits:   {cpu: '2', memory: 16Gi, ephemeral-storage: 10Gi}
+          requests: {cpu: '4', memory: 32Gi, ephemeral-storage: 30Gi}
+          limits:   {cpu: '4', memory: 32Gi, ephemeral-storage: 30Gi}
       volumes:
       - {name: rclone-config, secret: {secretName: rclone-config}}
       - {name: script, configMap: {name: ramsar-rsis-source-script}}
