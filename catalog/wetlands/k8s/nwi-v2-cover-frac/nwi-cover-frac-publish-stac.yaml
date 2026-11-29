@@ -1,0 +1,61 @@
+# HAND-ROLLED: STAC step of nwi-cover-frac-publish.yaml on its own (#1082). Used on 2026-11-28 when
+# that job's checksums step stalled after the hex copy, so the STAC would not lag the live hex.
+#   1. hex:   nwi-cover-frac/hex/ -> nwi-v2/hex/ (sync; same 10 h0 partitions)
+#   2. sizes and checksums of the live outputs (cng-datasets checksums)
+#   3. STAC:  nwi_stac.py on the live wetlands-nwi collection, then the publish guard
+#   4. remove the staging prefix nwi-cover-frac/ (hex plus leftover chunks)
+#   kubectl create configmap nwi-cover-frac-publish-script -n geo-workflows \
+#     --from-file=nwi_stac.py=catalog/wetlands/k8s/nwi-v2-cover-frac/nwi_stac.py \
+#     --dry-run=client -o yaml | kubectl apply -f -
+#   kubectl apply -n geo-workflows -f catalog/wetlands/k8s/nwi-v2-cover-frac/nwi-cover-frac-publish.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: nwi-cover-frac-publish-stac
+  namespace: geo-workflows
+  labels: {k8s-app: nwi-cover-frac-publish-stac}
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 604800
+  template:
+    metadata: {labels: {k8s-app: nwi-cover-frac-publish-stac}}
+    spec:
+      restartPolicy: Never
+      activeDeadlineSeconds: 10800
+      priorityClassName: opportunistic
+      containers:
+      - name: publish
+        image: ghcr.io/boettiger-lab/datasets:latest
+        imagePullPolicy: Always
+        env:
+        - name: AWS_ACCESS_KEY_ID
+          valueFrom: {secretKeyRef: {name: aws, key: AWS_ACCESS_KEY_ID}}
+        - name: AWS_SECRET_ACCESS_KEY
+          valueFrom: {secretKeyRef: {name: aws, key: AWS_SECRET_ACCESS_KEY}}
+        - {name: AWS_S3_ENDPOINT, value: rook-ceph-rgw-nautiluss3.rook}
+        - {name: AWS_HTTPS, value: 'false'}
+        - {name: AWS_VIRTUAL_HOSTING, value: 'FALSE'}
+        volumeMounts:
+        - {name: rclone-config, mountPath: /root/.config/rclone, readOnly: true}
+        - {name: script, mountPath: /script, readOnly: true}
+        command:
+        - bash
+        - -c
+        - |-
+          set -euo pipefail
+          R="--retries 10 --low-level-retries 20 --retries-sleep 20s"
+          B=nrp:public-wetlands
+          curl -fsSL https://raw.githubusercontent.com/boettiger-lab/data-workflows/main/scripts/stac-publish-guard.py -o /tmp/guard.py
+          rclone cat $B/nwi/stac-collection.json > /tmp/live.json
+          cp /tmp/live.json /tmp/c.json
+          python3 /script/nwi_stac.py /tmp/c.json
+          python3 /tmp/guard.py /tmp/c.json /tmp/live.json
+          rclone copyto /tmp/c.json $B/nwi/stac-collection.json $R
+          date -u +"published %Y-%m-%dT%H:%M:%SZ"
+          echo OK
+        resources:
+          requests: {cpu: '1', memory: 1Gi, ephemeral-storage: 10Gi}
+          limits:   {cpu: '1', memory: 1Gi, ephemeral-storage: 10Gi}
+      volumes:
+      - {name: rclone-config, secret: {secretName: rclone-config}}
+      - {name: script, configMap: {name: nwi-cover-frac-publish-script}}
