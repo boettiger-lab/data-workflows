@@ -189,9 +189,17 @@ def paper_cells(U_big, sub_bbox):
     inv = Transformer.from_crs(MOLL, "EPSG:4326", always_xy=True)
     to_m = lambda g: shapely.transform(g, lambda c: np.column_stack(fwd.transform(c[:, 0], c[:, 1])))
     to_ll = lambda g: shapely.transform(g, lambda c: np.column_stack(inv.transform(c[:, 0], c[:, 1])))
+    # The 0.2-degree margin can reach past +-180 longitude near the antimeridian, where the
+    # Mollweide projection returns inf; clip to the valid range first.
+    E = 1e-9
+    U_big = shapely.clip_by_rect(U_big, -180 + E, -90 + E, 180 - E, 90 - E)
+    if U_big.is_empty:
+        return shapely.Polygon()
     Um = shapely.make_valid(to_m(shapely.segmentize(U_big, 0.01)))
     x0, y0, x1, y1 = sub_bbox
-    bm = to_m(shapely.segmentize(shapely.box(x0, y0, x1, y1), 0.01)).bounds
+    Bm = to_m(shapely.segmentize(shapely.box(max(x0, -180 + E), max(y0, -90 + E),
+                                             min(x1, 180 - E), min(y1, 90 - E)), 0.01))
+    bm = Bm.bounds
     c = PAPER_CELL_M
     xs = np.arange(math.floor(bm[0] / c), math.ceil(bm[2] / c)) * c
     ys = np.arange(math.floor(bm[1] / c), math.ceil(bm[3] / c)) * c
@@ -209,7 +217,11 @@ def paper_cells(U_big, sub_bbox):
     keep = hit[covered >= PAPER_THRESHOLD * c * c]
     if len(keep) == 0:
         return shapely.Polygon()
-    P = shapely.union_all(boxes[keep])
+    # Only the part inside this subtile is used (one_sub clips to it), and cells at the edge of
+    # the Mollweide ellipse reach outside it, where the inverse projection is undefined.
+    P = shapely.intersection(shapely.union_all(boxes[keep]), shapely.make_valid(Bm))
+    if P.is_empty:
+        return shapely.Polygon()
     return shapely.make_valid(to_ll(shapely.segmentize(P, 500.0)))
 
 
