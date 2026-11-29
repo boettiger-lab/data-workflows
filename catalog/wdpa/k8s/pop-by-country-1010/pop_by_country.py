@@ -212,8 +212,21 @@ def paper_cells(U_big, sub_bbox):
     if len(hit) == 0:
         return shapely.Polygon()
     hit = np.unique(hit)
-    covered = np.array([shapely.area(shapely.clip_by_rect(Um, X[k], Y[k], X[k] + c, Y[k] + c))
-                        for k in hit])
+    from shapely.errors import GEOSException
+
+    def cell_area(k):
+        """Area of Um inside cell k. clip_by_rect is fast but GEOS can build a degenerate ring
+        on some inputs; fall back to an exact intersection, then to one snapped to 1 m."""
+        try:
+            return shapely.area(shapely.clip_by_rect(Um, X[k], Y[k], X[k] + c, Y[k] + c))
+        except GEOSException:
+            cell = shapely.box(X[k], Y[k], X[k] + c, Y[k] + c)
+            try:
+                return shapely.area(shapely.intersection(Um, cell))
+            except GEOSException:
+                return shapely.area(shapely.intersection(Um, cell, grid_size=1.0))
+
+    covered = np.array([cell_area(k) for k in hit])
     keep = hit[covered >= PAPER_THRESHOLD * c * c]
     if len(keep) == 0:
         return shapely.Polygon()
