@@ -214,17 +214,22 @@ def paper_cells(U_big, sub_bbox):
     hit = np.unique(hit)
     from shapely.errors import GEOSException
 
+    # Um is a dissolved union, so its polygon parts do not overlap and a cell's covered area is
+    # the sum over the parts that touch it. Indexing the parts keeps each cell's work local
+    # (clipping the whole union per cell took 52 minutes on one dense 2-degree subtile).
+    parts = shapely.get_parts(Um)
+    parts = parts[np.isin(shapely.get_type_id(parts), [3])]
+    ptree = shapely.STRtree(parts)
+
     def cell_area(k):
-        """Area of Um inside cell k. clip_by_rect is fast but GEOS can build a degenerate ring
-        on some inputs; fall back to an exact intersection, then to one snapped to 1 m."""
+        cell = shapely.box(X[k], Y[k], X[k] + c, Y[k] + c)
+        cand = parts[ptree.query(cell, predicate="intersects")]
+        if len(cand) == 0:
+            return 0.0
         try:
-            return shapely.area(shapely.clip_by_rect(Um, X[k], Y[k], X[k] + c, Y[k] + c))
+            return float(shapely.area(shapely.intersection(cand, cell)).sum())
         except GEOSException:
-            cell = shapely.box(X[k], Y[k], X[k] + c, Y[k] + c)
-            try:
-                return shapely.area(shapely.intersection(Um, cell))
-            except GEOSException:
-                return shapely.area(shapely.intersection(Um, cell, grid_size=1.0))
+            return float(shapely.area(shapely.intersection(cand, cell, grid_size=1.0)).sum())
 
     covered = np.array([cell_area(k) for k in hit])
     keep = hit[covered >= PAPER_THRESHOLD * c * c]
