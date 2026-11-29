@@ -37,7 +37,7 @@ FIPS = {"01": "AL", "02": "AK", "04": "AZ", "05": "AR", "06": "CA", "08": "CO", 
         "55": "WI", "56": "WY", "60": "AS", "66": "GU", "69": "MP", "72": "PR", "78": "VI"}
 
 NORM = "regexp_replace(lower(trim({x})), '[^a-z0-9 ]', '', 'g')"
-STRIP = ("regexp_replace(regexp_replace(" + NORM + ", '^(city|town|village|borough|township) of ', ''),"
+STRIP = ("regexp_replace(regexp_replace(" + NORM + ", '^(charter township|city|town|village|borough|township) of ', ''),"
          " ' (charter township|township|borough|village|town|city|municipality|plantation|cdp)$', '')")
 
 
@@ -99,7 +99,10 @@ def main(landvote, place, county, state, cousub_dir, out):
       FROM lv JOIN rc USING (_cng_fid)
       JOIN cand c ON c.st = lv.state
         AND ({n('c.namelsad')} = {n('lv.municipal')} OR {n('c.name')} = {n('lv.municipal')}
-             OR {n('c.name')} = {s('lv.municipal')})
+             OR {n('c.name')} = {s('lv.municipal')}
+             -- Census names some places "<name> Town" / "<name> City" (Weymouth Town MA, Boise City ID)
+             OR {n('c.name')} = {s('lv.municipal')} || ' town'
+             OR {n('c.name')} = {s('lv.municipal')} || ' city')
       WHERE lv.jurisdiction = 'Municipal'""")
     con.execute("""
       CREATE TABLE mbest AS
@@ -108,10 +111,15 @@ def main(landvote, place, county, state, cousub_dir, out):
       FROM mc
       QUALIFY ROW_NUMBER() OVER (PARTITION BY _cng_fid
               ORDER BY in_county DESC, exact DESC, gov DESC, kind = 'place' DESC, overlap DESC, geoid) = 1""")
-    # Accept: in the row's county; or, with no county to check (CT), a name unique in the state.
+    # Accept: in the row's county; or, with no county to check (CT), every candidate is the same
+    # location as the best (a CT town is both a place and a county subdivision).
     con.execute("""
-      CREATE TABLE macc AS SELECT * FROM mbest
-      WHERE in_county OR (no_county AND (n_cand = 1 OR n_exact = 1 AND exact))""")
+      CREATE TABLE coloc AS
+      SELECT b._cng_fid, BOOL_AND(ST_Intersects(m.geom, b.geom)) AS colocated
+      FROM mbest b JOIN mc m USING (_cng_fid) GROUP BY 1""")
+    con.execute("""
+      CREATE TABLE macc AS SELECT b.* FROM mbest b JOIN coloc USING (_cng_fid)
+      WHERE b.in_county OR (b.no_county AND coloc.colocated)""")
 
     con.execute("""
       CREATE TABLE out AS
