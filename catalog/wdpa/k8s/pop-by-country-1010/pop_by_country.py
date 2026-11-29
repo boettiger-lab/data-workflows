@@ -109,6 +109,8 @@ def run(tiles_dir: str, raster: str, out_dir: str) -> None:
         if f.exists():
             res = one_tile(tile, sorted(f.glob("*.parquet")), raster, row)
         res["seconds"] = round(time.time() - t0, 1)
+        import resource
+        res["maxrss_gb"] = round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e6, 2)
         Path(out_dir).mkdir(parents=True, exist_ok=True)
         (Path(out_dir) / f"tile-{tile}-row-{row}.json").write_text(json.dumps(res))
         print(json.dumps({k: v for k, v in res.items() if k != "people"}), flush=True)
