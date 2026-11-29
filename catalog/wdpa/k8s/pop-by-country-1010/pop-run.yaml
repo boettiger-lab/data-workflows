@@ -17,8 +17,8 @@ metadata:
   labels: {k8s-app: wdpa-pop-1010-run}
 spec:
   completionMode: Indexed
-  completions: 0   # set to 5 x (lines of tiles.txt) after prep
-  parallelism: 50
+  completions: 3240   # 5 x 648 tiles (tiles.txt from prep, 2026-11-29)
+  parallelism: 30   # S3 was under load on 2026-11-29
   backoffLimitPerIndex: 2
   maxFailedIndexes: 100000
   ttlSecondsAfterFinished: 86400
