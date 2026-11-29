@@ -166,7 +166,19 @@ def main(landvote, place, county, state, cousub_dir, out):
     if len(bad):
         print(bad.head(40).to_string(), flush=True)
 
-    con.execute(f"""COPY (SELECT * EXCLUDE (geom_unchanged) FROM out ORDER BY _cng_fid)
+    # Rows that became identical (e.g. a district's wrong-place rows all falling back to the same
+    # county) are dropped, as the old landvote-dedup step did. _cng_fid is left out: the
+    # cng-datasets convert assigns fresh ids, and flat, hex and PMTiles are rebuilt together.
+    cols = [r[0] for r in con.execute("DESCRIBE out").fetchall()
+            if r[0] not in ("_cng_fid", "geom_unchanged", "geom")]
+    keys = ", ".join(cols + ["ST_AsWKB(geom)"])
+    con.execute(f"""CREATE TABLE final AS SELECT {", ".join(cols)}, geom FROM out
+                    QUALIFY ROW_NUMBER() OVER (PARTITION BY {keys} ORDER BY _cng_fid) = 1""")
+    n0, n1, m0, m1 = con.execute("""SELECT (SELECT count(*) FROM out), (SELECT count(*) FROM final),
+        (SELECT count(DISTINCT landvote_id) FROM out), (SELECT count(DISTINCT landvote_id) FROM final)""").fetchone()
+    print(f"dedup: {n0} -> {n1} rows; measures {m0} -> {m1}", flush=True)
+    assert m0 == m1, "dedup lost a measure"
+    con.execute(f"""COPY (SELECT * FROM final ORDER BY landvote_id, state, county)
                     TO '{out}/landvote.parquet' (FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE 2000)""")
     con.execute(f"""COPY (SELECT _cng_fid, landvote_id, state, county, municipal, jurisdiction,
                          geometry_source, census_geoid, geom_unchanged
