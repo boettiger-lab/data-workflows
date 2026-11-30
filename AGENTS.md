@@ -205,8 +205,10 @@ kubectl -n geo-workflows get jobs | grep <name>
   (`rc admin service-account create <alias> <AK> <SK> --user <parent> --policy <one-bucket>
   --expiry …`; the `wyoming-publish` model), and revokes it with `rc admin service-account rm`
   after the job, since expiry enforcement is untested. Never a standing broad key. The job runs
-  in the consuming app's namespace (`biodiversity` for wyoming), not `geo-workflows`. This is
-  the only office-store access a build job ever has.
+  in the consuming app's namespace (`biodiversity` for wyoming), not `geo-workflows`, or on the
+  lab's own cirrus Armada in `armada-jobs`. That namespace is shared by every cirrus queue, so
+  the key's secrets sit there only for the length of the run (#1104). This is the only
+  office-store access a build job ever has. Procedure, both paths: **skill `private-ingest`**.
 
 ⛔ **Never add any other remote or secret to a workflow namespace.** If a job appears to need
 one, it is out of scope — stop and ask.
@@ -235,9 +237,14 @@ SELECT ST_GeometryType(geom), COUNT(*) FROM read_parquet('s3://...') GROUP BY 1
 - **Points/MultiPoints:** each point → one H3 cell. At coarse resolutions (6–8) many points collapse to the same cell. Warning emitted during hex. Document in STAC.
 - **Lines/MultiLines:** each line is indexed to every H3 cell it passes through (cng-datasets 0.8.1 and later; earlier builds missed cells, increasingly with latitude, #728). Default resolution **8** (auto-detected). Document: *"Each line was indexed to every H3 cell it passes through at resolution 8."*
 
-**ALWAYS use the k8s workflow. Local env lacks tools and permissions.**
+**ALWAYS use the cluster workflow. Local env lacks tools and permissions.**
 
 ### Local env (YAML generation only)
+
+**No libgdal on this machine** (`gdal-config` missing, as on cirrus): do not install one, and do
+not reach for podman or another container runtime. Run the generator as a small pod or Armada
+job on the image `ghcr.io/boettiger-lab/datasets:latest`, and bring the YAML back through the
+pod log (`tar czf - <dir> | base64 -w0`). Worked example: skill `private-ingest`.
 
 `cng-datasets` does `from osgeo import gdal` at **import time**, so even the pure-templating
 `workflow`/`raster-workflow` subcommands won't load without the Python GDAL binding — you get
@@ -334,14 +341,30 @@ cng-datasets workflow \
   --hex-memory 32Gi --max-completions 200 --max-parallelism 50 \
   --output-dir catalog/<dataset>/k8s/<name>
 ```
+(`--max-completions 200` here is the **k8s** backend's cap. It does not apply to Armada; see below.)
 
 Add `--layer <LayerName>` for multi-layer sources (one workflow per layer). The `/` in `--dataset` creates hierarchical S3 paths; `-` is used in k8s job names.
+
+**Off NRP** (cirrus, the office store), pass `--profile <file>`: the built-in defaults are NRP's
+endpoints, namespace and node affinity. Some NRP settings cannot be overridden yet (datasets#373);
+skill `private-ingest` lists the hand edits.
 
 **Prefer `--backend armada` for hex-heavy workflows.** k8s backend caps at 200 indexed completions, and the namespace quota caps pods (300 in `geo-workflows`). Armada removes both and allows `--chunk-size 1` (one feature per job), critical when polygon sizes vary wildly (a single Russia/China chunk can run for hours while 199 others finish in minutes):
 ```bash
 cng-datasets workflow ... --h3-resolution 8 --parent-resolutions "0" \
   --max-completions <N-features> --backend armada ...
 ```
+
+⛔ **Under Armada, never leave `--max-completions` at 200.** 200 is the NRP k8s indexed-Job cap
+and nothing else. The generator still defaults to it on the Armada backend, and then silently
+packs the whole dataset into 200 fat chunks (12.9M parcels became 200 × 64k, #1104). Set it to at
+least `N-features / 1000`, so the planner's 1,000-features-per-chunk default decides, or to
+`N-features` for `--chunk-size 1` when feature sizes vary wildly. Many small chunks are the point
+of Armada: hex RAM follows the cells in a chunk, so small chunks need small requests, and a
+4–8Gi pod places on almost any of NRP's 500+ nodes, while a 32Gi pod waits for the few that
+have that much free. **Size `--hex-memory` from a probe of a few chunks** (skill
+`hex-tuning`), not by copying 16–32Gi from a k8s recipe. Submit a job file of thousands of
+pods in batches: one multi-MB submit is too large for the API.
 With `--backend armada` (or `auto`) the CLI emits `armada-<name>-<step>.yaml` for every step
 alongside the k8s manifests, and you submit them in order by hand.
 
@@ -598,10 +621,10 @@ open gaps that legitimately force a hand edit today:
 |---|---|
 | multi-dimension fan-out (h0 × year/layer/reducer) for per-year COGs (zarr/netCDF cubes: `mdim-workflow`, #181) | datasets#172 |
 | Armada converter keeps k8s pod shape, drops retry | datasets#183 |
-| no `--convert-memory`; convert fixed at 8Gi | datasets#275 |
+| profiles cannot set https, mark a bucket private (drop setup-bucket), add a nodeSelector, or redirect the `s3://` → `s3-west.nrp-nautilus.io` rewrites; convert has no ephemeral-storage flag; Armada keeps the k8s `--max-completions 200` default and emits one full pod spec per index; the banner drops most flags | datasets#373 |
 | PMTiles `TIPPECANOE_MAX_THREADS` aborts on ≥256-CPU nodes | datasets#273 |
 
-No longer gaps — use the flag, not a hand edit: `--namespace` (#190), `--h0-cells`/`--h0-subset`
+No longer gaps — use the flag, not a hand edit: `--convert-memory` (#275), `--namespace` (#190), `--h0-cells`/`--h0-subset`
 (#191, #213), `--hex-retries`/`--max-failed-indexes` and default priority (#201). Armada steps are
 still submitted in order by hand; that is the design (#39 closed), not a deviation.
 

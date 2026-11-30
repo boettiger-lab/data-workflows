@@ -72,7 +72,18 @@ Then `cng-datasets workflow --profile ... --backend armada --armada-queue <login
 --priority-class '' --node-affinity none ...`. A remote `.gdb` source is localized by the tool
 through the `nrp:` rclone remote, which here is the office store, so no preprocess job is needed.
 
-Edits the generator cannot make yet. Declare each one in the file with a `# DEVIATION` header:
+**Chunking.** Pass `--max-completions` of at least `N-features / 1000`. The generator keeps the
+k8s default of 200 even on Armada, and would pack 12.9M parcels into 200 × 64k chunks. Small
+chunks need small requests: probe a few hex indexes, measure peak RSS, then set `--hex-memory`.
+The hex file for thousands of indexes runs to tens of MB, so submit it in batches and keep it out
+of git (`.gitignore` it; it regenerates from the recorded command).
+
+**Record the full generation command** in the recipe. The configmap banner drops `--profile`,
+`--backend`, `--max-completions` and the memory flags.
+
+Edits the generator cannot make yet (all tracked in datasets#373). Keep them in a script beside
+the recipe (`patch-private.py` in the worked example), so a regeneration reapplies them, and
+declare each one with a `# DEVIATION` header:
 
 - **`AWS_HTTPS: 'true'`**: profiles have no https key and the generator emits `'false'`;
   the office store is https-only.

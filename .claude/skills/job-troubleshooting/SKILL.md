@@ -206,7 +206,7 @@ gate, and the UBIGINT check on the H3 columns). Worked example:
 `catalog/usfs/k8s/ids/survey-extent/ids-survey-extent-1999-2025-repartition-local.yaml`, for 63 GB of
 chunks over 6.23 billion rows, writing one partition at a time to node-local `/tmp` (see above).
 
-**Hex OOM** → regenerate with `--hex-memory 64Gi` and/or more `--max-completions`, delete failed job, reapply.
+**Hex OOM** → first regenerate with more `--max-completions` (smaller chunks; under Armada there is no 200 cap), and raise `--hex-memory` only for chunks whose single largest feature needs it. A 64Gi pod places on few nodes. Delete the failed job, reapply.
 
 **503 SlowDown (S3 throttle)** → transient, retry.
 
