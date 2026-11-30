@@ -3,16 +3,33 @@
 # build on cirrus Armada (#1104). Run after every regeneration:
 #   python3 patch-private.py <recipe-dir>
 # Each edit is a tool gap (boettiger-lab/datasets#373); remove it when cng-datasets grows the option.
-import glob, os, sys
+import glob, os, re, sys
 
 d = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.abspath(__file__))
 HDR = (
     "# DEVIATION from generated output (#1104), applied by patch-private.py:\n"
     "#   - AWS_HTTPS 'true': s3.carlboettiger.info is https-only; profiles have no https key\n"
-    "#   - nodeSelector kubernetes.io/arch=amd64: image not verified on the arm64 GB10s\n"
+    "#   - nodeSelector kubernetes.io/arch=amd64: the image is amd64-only (boettiger-lab/datasets#374)\n"
     "#   - setup-bucket removed: it sets public-read + CORS, never on a private bucket\n"
 )
-CONVERT_EPH = "80Gi"  # 18.9 GiB FileGDB localized with rclone, plus scratch
+CONVERT_EPH = "150Gi"  # 18.9 GiB GDB + its GPKG copy, then GPKG + DuckDB sort spill
+
+# boettiger-lab/datasets#375: convert fails on a FileGDB whose geometry column is not `geom`
+# (this one's is `wkb_geometry`). Workaround, verified on a one-feature MRE: localize, write a
+# GPKG with GEOMETRY_NAME=geom (doing the tool's own linearize), convert the GPKG.
+CONVERT_OLD = """        cng-convert-to-parquet \\
+          s3://private-parcels-ca/ReGRID_Nov2026.gdb \\
+"""
+CONVERT_NEW = """        # DEVIATION (boettiger-lab/datasets#375): the GDB's geometry column is wkb_geometry,
+        # which convert's linearize step mishandles. Rename it to geom via a local GPKG.
+        rclone copy nrp:private-parcels-ca/ReGRID_Nov2026.gdb /tmp/src/ReGRID_Nov2026.gdb
+        ogr2ogr -progress -f GPKG /tmp/src/regrid-ca.gpkg /tmp/src/ReGRID_Nov2026.gdb CA_Parcels \\
+          -lco GEOMETRY_NAME=geom -lco SPATIAL_INDEX=NO -nlt CONVERT_TO_LINEAR -nlt PROMOTE_TO_MULTI \\
+          -gt 100000 --config OGR_SQLITE_SYNCHRONOUS OFF
+        rm -rf /tmp/src/ReGRID_Nov2026.gdb
+        cng-convert-to-parquet \\
+          /tmp/src/regrid-ca.gpkg \\
+"""
 
 for f in ("workflow.yaml", "workflow-rbac.yaml", "armada-regrid-ca-setup-bucket.yaml",
           *glob.glob(os.path.join(d, "regrid-ca-*.yaml"))):
@@ -23,16 +40,24 @@ for f in ("workflow.yaml", "workflow-rbac.yaml", "armada-regrid-ca-setup-bucket.
 for p in sorted(glob.glob(os.path.join(d, "armada-*.yaml"))):
     t = open(p).read()
     if t.startswith("# DEVIATION"):
-        continue
+        # Already patched: strip the header and redo, so new edits apply (all are idempotent).
+        t = t.split("\nqueue:", 1)[1]
+        t = "queue:" + t
     t = t.replace("- name: AWS_HTTPS\n        value: 'false'", "- name: AWS_HTTPS\n        value: 'true'")
-    t = t.replace("  podSpec:\n    restartPolicy: Never\n",
-                  "  podSpec:\n    restartPolicy: Never\n    nodeSelector:\n      kubernetes.io/arch: amd64\n")
+    if "nodeSelector:" not in t:
+        t = t.replace("  podSpec:\n    restartPolicy: Never\n",
+                      "  podSpec:\n    restartPolicy: Never\n    nodeSelector:\n      kubernetes.io/arch: amd64\n")
     hdr = HDR
     if p.endswith("-convert.yaml"):
-        hdr += f"#   - convert ephemeral-storage {CONVERT_EPH}: the source is localized before converting\n"
+        hdr += (f"#   - convert ephemeral-storage {CONVERT_EPH}: the source is localized before converting\n"
+                "#   - convert goes via a local GPKG with geometry column geom (datasets#375)\n")
+        t = re.sub(r"\n          ephemeral-storage: \S+", "", t)
         for blk in ("requests", "limits"):
             t = t.replace(f"        {blk}:\n          cpu: '4'\n          memory: 32Gi\n",
                           f"        {blk}:\n          cpu: '4'\n          memory: 32Gi\n          ephemeral-storage: {CONVERT_EPH}\n")
+        if CONVERT_NEW not in t:
+            assert t.count(CONVERT_OLD) == 1, "convert command changed shape; update patch-private.py"
+            t = t.replace(CONVERT_OLD, CONVERT_NEW)
     assert "value: 'false'" not in t, p
     open(p, "w").write(hdr + t)
     print(f"patched {os.path.basename(p)}: {t.count('- namespace: armada-jobs')} jobs")
