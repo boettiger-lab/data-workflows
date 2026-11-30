@@ -2,7 +2,7 @@
 # HAND-ROLLED: applies the edits cng-datasets cannot emit yet for a private office-store
 # build on cirrus Armada (#1104). Run after every regeneration:
 #   python3 patch-private.py <recipe-dir>
-# Each edit is a tool gap; remove it here when cng-datasets grows the matching option.
+# Each edit is a tool gap (boettiger-lab/datasets#373); remove it when cng-datasets grows the option.
 import glob, os, sys
 
 d = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.abspath(__file__))
