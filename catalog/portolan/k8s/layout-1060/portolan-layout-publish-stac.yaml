@@ -1,0 +1,65 @@
+# HAND-ROLLED: the generator does not write STAC. Portolan layout, step 1 of #1060: write the
+# Portolan-named copy of every catalog node (catalog.json, collection.json) beside the live
+# stac-collection.json files, which stay the source until apps have moved.
+# scripts/portolan-layout.py crawls the live tree from public-data/stac/catalog.json and
+# derives the new files; the root is left alone (step 2 repoints it). `rclone copy --checksum`
+# uploads only files whose bytes changed, so the job is idempotent and safe to re-run after
+# any live edit. The 7 collections that share a folder (public-cpad, public-indigenous/landmark)
+# get their own subfolder, with the generic AGENTS.md (#1057) copied in.
+# STAC-PUBLISH-GUARD: not needed: never writes a stac-collection.json; it derives catalog.json and collection.json from the live files, which are not touched.
+#   kubectl create configmap portolan-layout-script -n geo-workflows \
+#     --from-file=scripts/portolan-layout.py --dry-run=client -o yaml | kubectl apply -f -
+#   kubectl delete job -n geo-workflows portolan-layout-publish-stac --ignore-not-found
+#   kubectl apply -n geo-workflows -f catalog/portolan/k8s/layout-1060/portolan-layout-publish-stac.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: portolan-layout-publish-stac
+  namespace: geo-workflows
+  labels: {k8s-app: portolan-layout-publish-stac}
+spec:
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 10800
+  template:
+    metadata: {labels: {k8s-app: portolan-layout-publish-stac}}
+    spec:
+      restartPolicy: Never
+      activeDeadlineSeconds: 3000
+      priorityClassName: opportunistic
+      containers:
+      - name: publish
+        image: ghcr.io/boettiger-lab/datasets:latest
+        imagePullPolicy: Always
+        env:
+        - {name: RCLONE_REMOTE, value: nrp}
+        volumeMounts:
+        - {name: rclone-config, mountPath: /root/.config/rclone, readOnly: true}
+        - {name: script, mountPath: /script, readOnly: true}
+        command:
+        - bash
+        - -c
+        - |-
+          set -euo pipefail
+          R="--retries 10 --low-level-retries 20 --retries-sleep 20s"
+          python3 /script/portolan-layout.py plan /tmp/out
+          echo "planned $(wc -l < /tmp/out/plan.tsv) files"
+          for b in $(cut -f2 /tmp/out/plan.tsv | cut -d/ -f1 | sort -u); do
+            rclone copy --checksum /tmp/out/$b nrp:$b $R --include catalog.json --include collection.json \
+              --stats-one-line -v 2>&1 | grep -E 'Copied|ERROR' || true
+          done
+          while IFS=$'\t' read -r src dst; do
+            rclone copyto "nrp:$src" "nrp:$dst" $R && echo "AGENTS $dst"
+          done < /tmp/out/copies.tsv
+          # Every planned file is now live and byte-identical to the plan.
+          fail=0
+          while IFS=$'\t' read -r old new type moved; do
+            rclone cat "nrp:$new" $R | cmp -s - "/tmp/out/$new" || { echo "MISMATCH $new"; fail=1; }
+          done < /tmp/out/plan.tsv
+          [ "$fail" = 0 ] && echo "OK: $(wc -l < /tmp/out/plan.tsv) files match"
+          exit $fail
+        resources:
+          requests: {cpu: '2', memory: 2Gi, ephemeral-storage: 1Gi}
+          limits:   {cpu: '2', memory: 2Gi, ephemeral-storage: 1Gi}
+      volumes:
+      - {name: rclone-config, secret: {secretName: rclone-config}}
+      - {name: script, configMap: {name: portolan-layout-script}}
