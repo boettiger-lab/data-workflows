@@ -1,7 +1,7 @@
 ---
 name: stac-authoring
 description: >-
-  Author and verify STAC collection metadata for a published dataset: the verify-stac.py gate, the user-facing description register, table:columns placement, SPDX license rules, categorical values arrays, hex per-feature duplication notes, h3:* resolution declarations, the default MapLibre style (PMTiles) or render (COG) every collection carries, and registering a collection in its parent sub-catalog. Use whenever writing or editing a stac-collection.json or a dataset README.
+  Author and verify STAC collection metadata for a published dataset: the verify-stac.py gate, the user-facing description register, table:columns placement, SPDX license rules, categorical values arrays, hex per-feature duplication notes, h3:* resolution declarations, the default MapLibre style (PMTiles) or render (COG) every collection carries, and registering a collection in its parent sub-catalog. Use whenever writing or editing a collection.json, catalog.json or a dataset README.
 ---
 
 # STAC Authoring
@@ -21,7 +21,7 @@ spending agent context on MCP `SELECT DISTINCT` sweeps — run the gate.
 
 ```bash
 # 1. PRE-PUBLISH (static, against the /tmp file you just wrote):
-scripts/verify-stac.py --no-data /tmp/stac-collection.json
+scripts/verify-stac.py --no-data /tmp/collection.json
 #    Fix every HARD finding before rclone copyto. (Data checks need the data live, so
 #    they run post-publish; --no-data skips them here.)
 
@@ -137,7 +137,13 @@ was 8.5 points wrong — the same mechanism as the pinyon-juniper defect (#505).
   naming one US state whose bbox reaches >1° outside it with no footprint sentence
   (`title-names-state-but-bbox-exceeds-it`, ADVISORY) — the fix is the sentence, not a narrower bbox.
 
-**stac-collection.json MUST include:**
+**Names and ids (Portolan, #1060).** A collection is `<bucket>/<path>/collection.json`, a
+grouping node `<bucket>/<path>/catalog.json`, one node per folder. The `id` is the folder path
+from the root with the bucket name minus `public-`: `public-tpl/landvote/collection.json` has
+id `tpl/landvote`, the bucket node `public-tpl/catalog.json` has id `tpl`. Never write a
+`stac-collection.json`: those are generated copies for apps that still read the old URLs.
+
+**collection.json MUST include:**
 
 - **License — REQUIRED on every collection: an accurate SPDX `license` plus a `{"rel": "license"}` link.**
   The licence is the whole of this repo's say in redistribution: the mirror tier routes on it, so a
@@ -224,18 +230,18 @@ was 8.5 points wrong — the same mechanism as the pinyon-juniper defect (#505).
 
   ```json
   "links": [
-    {"rel": "self",   "href": "https://s3-west.nrp-nautilus.io/<bucket>/<path>/stac-collection.json", "type": "application/json"},
-    {"rel": "root",   "href": "https://s3-west.nrp-nautilus.io/public-data/stac/catalog.json",        "type": "application/json"},
-    {"rel": "parent", "href": "<URL of the collection that links to this one as a child>",             "type": "application/json"},
-    {"rel": "child",  "href": "<URL of each sub-collection>",                                          "type": "application/json"}
+    {"rel": "self",   "href": "https://s3-west.nrp-nautilus.io/<bucket>/<path>/collection.json", "type": "application/json"},
+    {"rel": "root",   "href": "https://s3-west.nrp-nautilus.io/public-data/stac/catalog.json",   "type": "application/json"},
+    {"rel": "parent", "href": "../catalog.json",                                                  "type": "application/json"}
   ]
   ```
 
   Rules:
-  - `self` = the collection's own S3 URL.
+  - `self` = the node's own S3 URL, absolute.
   - `root` = always the NRP root catalog (`public-data/stac/catalog.json`).
-  - `parent` = the collection that holds this one as a `child` link. For top-level bucket collections this is the root catalog. For nested sub-collections (e.g. `public-rivers/american-rivers/dam-removal/`) this is the domain collection (`public-rivers/american-rivers/stac-collection.json`), **not** the root.
-  - `child` = `"rel": "child"` (not `"item"`) for every sub-collection. `"rel": "item"` is for individual STAC Items (features), not Collections.
+  - `parent` = the catalog that holds this one as a `child` link. For a top-level bucket node this is the root catalog. For a nested node (e.g. `public-rivers/american-rivers/dam-removal/`) this is the grouping catalog (`public-rivers/american-rivers/catalog.json`), **not** the root.
+  - `child` (on a catalog only; collections hold no children) = `"rel": "child"` (not `"item"`) for every node below it.
+  - Links within a bucket are relative (`../catalog.json`, `./landvote/collection.json`); links to the root or another bucket are absolute. `"rel": "item"` is for individual STAC Items (features), not Collections.
   - **Without `self`/`root`/`parent`, GLEN cannot traverse the tree and the collection won't expand.**
 
 - **Asset keys encode the dataset, not the format.** Never use generic keys (`pmtiles`, `geoparquet`, `h3-parquet`, `parquet`, `hex`) — they collide and break downstream apps. Use `{last-segment}-{format}`:
@@ -528,7 +534,7 @@ the style files and the patched collection to a scratch directory, with a report
 
 ```bash
 scripts/app-styles.py --fetch --out /tmp/styles --only public-padus   # then review /tmp/styles/report.md
-scripts/verify-stac.py --no-data /tmp/styles/public-padus/padus-4-1/fee/stac-collection.json
+scripts/verify-stac.py --no-data /tmp/styles/public-padus/padus-4-1/fee/collection.json
 ```
 
 Then upload `/tmp/styles/public-padus/` (only styles/ files and the patched collection JSON are
@@ -571,7 +577,7 @@ and `glen:single_colour_reason`. An app that later adds the layer should read th
 rather than copy it.
 
 **A recipe job that overwrites a live collection** (a `*-publish-stac.yaml` that copies a
-ConfigMap file over `stac-collection.json`) would drop the styles, renders and thumbnail. Run
+ConfigMap file over `collection.json`) would drop the styles, renders and thumbnail. Run
 `scripts/stac-publish-guard.py` before each such `rclone copyto` (its docstring has the job
 snippet); it merges them back from the live collection.
 
@@ -609,28 +615,29 @@ These findings are intentional. Do not "fix" them:
   upstream grants nothing (PTL-LIC-003). Step 7 has the rules.
 - **One `default` style per PMTiles file**, so a collection with several files has several
   defaults (PTL-VIZ-006).
-- **Dotted collection ids** such as `pad-us-4.1-combined` (PTL-COL-003): apps pin them.
+- **Ids with capitals or a dot** (PTL-COL-003), inherited from folder names such as
+  `overturemaps/2026-02-18.0/counties`: renaming the folder would move the data.
 - **A COG is styled through `renders`**, not a style file (PTL-VIZ-002). Portolan has not
   defined raster style files yet (portolan-spec#41).
 - **The hex asset's href is a glob, and it has no checksum** (PTL-AST-012, PTL-AST-003),
   raised in portolan-spec#278. Keep the asset beside the `partition:*` fields.
-- **Absolute hrefs and the `stac-collection.json` file name** (PTL-LNK-006 and others) until the
-  layout question in the tracker is settled. `scripts/rashid-advisory.py` shims them locally.
+- **Absolute asset hrefs** (PTL-LNK-006): the data does not live beside every collection.
+  `scripts/rashid-advisory.py` shims them locally.
 
 ## Step 6: Register in the parent sub-catalog
 
 **The STAC catalog is a TREE.** Datasets belong in their domain/bucket sub-catalog, not the root. Root `public-data/stac/catalog.json` only links top-level sub-catalogs (e.g. `public-high-seas`, `public-padus`, `public-census`).
 
 Before linking:
-1. Check for existing sub-catalog: `curl -s https://s3-west.nrp-nautilus.io/<bucket>/stac-collection.json | jq '.links[] | select(.rel=="child")'`
-2. Exists → add child link there.
-3. Brand-new bucket/domain → create bucket-level `stac-collection.json`, register children in it, then link that bucket-level collection from root.
+1. Check for existing sub-catalog: `curl -s https://s3-west.nrp-nautilus.io/<bucket>/catalog.json | jq '.links[] | select(.rel=="child")'`
+2. Exists → add a relative child link there (`./<path>/collection.json`).
+3. Brand-new bucket → create the bucket-level `catalog.json` (id = bucket minus `public-`), register children in it, then link it from root.
 
 ```bash
 # In the publish job, so the edit lands on the live file:
-rclone cat nrp:<bucket>/stac-collection.json > /tmp/parent.json
-# append {"rel": "child", "id": "...", "href": "...", "title": "..."} to /tmp/parent.json
-rclone copyto /tmp/parent.json nrp:<bucket>/stac-collection.json
+rclone cat nrp:<bucket>/catalog.json > /tmp/parent.json
+# append {"rel": "child", "href": "./<path>/collection.json", "type": "application/json", "title": "..."}
+rclone copyto /tmp/parent.json nrp:<bucket>/catalog.json
 ```
 
 Only touch the root when adding a **new** top-level sub-catalog.

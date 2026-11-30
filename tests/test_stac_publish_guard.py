@@ -26,7 +26,8 @@ PARQUET = {"href": BASE + "d.parquet", "type": "application/vnd.apache.parquet"}
 def live():
     return {
         "type": "Collection",
-        "links": [{"rel": "self", "href": BASE + "stac-collection.json"},
+        "id": "x/d",
+        "links": [{"rel": "self", "href": BASE + "collection.json"},
                   {"rel": "pmtiles", "href": "./d.pmtiles", "type": "application/vnd.pmtiles"}],
         "stac_extensions": ["https://stac-extensions.github.io/render/v2.0.0/schema.json"],
         "table:columns": [{"name": "a", "type": "string", "description": "A"}],
@@ -288,6 +289,26 @@ class Cli(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("style-d", out["assets"])
 
+
+
+class Layout(unittest.TestCase):
+    """A new file must be Portolan-shaped: catalog.json / collection.json, path id (#1060)."""
+    N = "https://s3-west.nrp-nautilus.io/"
+
+    def doc(self, type_, id_, key):
+        return {"type": type_, "id": id_, "links": [{"rel": "self", "href": self.N + key}]}
+
+    def test_portolan_file_passes(self):
+        self.assertEqual(g.layout(self.doc("Collection", "tpl/landvote", "public-tpl/landvote/collection.json")), [])
+        self.assertEqual(g.layout(self.doc("Catalog", "tpl", "public-tpl/catalog.json")), [])
+
+    def test_old_name_refused(self):
+        r = g.layout(self.doc("Collection", "tpl/landvote", "public-tpl/landvote/stac-collection.json"))
+        self.assertTrue(r and r[0].startswith("layout:"))
+
+    def test_short_id_refused(self):
+        r = g.layout(self.doc("Collection", "landvote", "public-tpl/landvote/collection.json"))
+        self.assertTrue(r and "tpl/landvote" in r[0])
 
 if __name__ == "__main__":
     unittest.main()

@@ -727,21 +727,21 @@ class ResolveCollectionUrl(unittest.TestCase):
         return vs.resolve_collection_url("public-ncp", dataset, exists=lambda u: u in live)
 
     def test_own_collection_wins(self):
-        live = {f"{U}/a/b/stac-collection.json", f"{U}/a/stac-collection.json"}
-        self.assertEqual(self.resolve("a/b", live), f"{U}/a/b/stac-collection.json")
+        live = {f"{U}/a/b/collection.json", f"{U}/a/collection.json"}
+        self.assertEqual(self.resolve("a/b", live), f"{U}/a/b/collection.json")
 
     def test_parent_before_bucket_root(self):
         # carbon-total is an asset of invest-peru-2019, not of the bucket collection.
-        live = {f"{U}/invest-peru-2019/stac-collection.json", f"{U}/stac-collection.json"}
+        live = {f"{U}/invest-peru-2019/collection.json", f"{U}/collection.json"}
         self.assertEqual(self.resolve("invest-peru-2019/carbon-total", live),
-                         f"{U}/invest-peru-2019/stac-collection.json")
+                         f"{U}/invest-peru-2019/collection.json")
 
     def test_bucket_root_last(self):
-        live = {f"{U}/stac-collection.json"}
-        self.assertEqual(self.resolve("a/b/c", live), f"{U}/stac-collection.json")
+        live = {f"{U}/collection.json"}
+        self.assertEqual(self.resolve("a/b/c", live), f"{U}/collection.json")
 
     def test_nothing_published_keeps_dataset_url(self):
-        self.assertEqual(self.resolve("a/b", set()), f"{U}/a/b/stac-collection.json")
+        self.assertEqual(self.resolve("a/b", set()), f"{U}/a/b/collection.json")
 
 
 class TargetsFromYaml(unittest.TestCase):
@@ -1561,3 +1561,42 @@ class TestPartitionStorage(unittest.TestCase):
         self.assertEqual(self.codes(doc), {"partition-storage-refs": vs.HARD})
         doc["assets"]["d-parquet"]["alternate"]["s3"]["storage:refs"] = ["nrp"]
         self.assertEqual(self.codes(doc), {})
+
+
+class PortolanLayout(unittest.TestCase):
+    """A node is catalog.json / collection.json and its id is its folder path (#1060)."""
+
+    N = "https://s3-west.nrp-nautilus.io"
+
+    def codes(self, type_, id_, self_href):
+        doc = {"type": type_, "id": id_, "links": [{"rel": "self", "href": self_href}]}
+        return {f.code: f.severity for f in vs.check_portolan_layout(doc)}
+
+    def test_path_ids(self):
+        self.assertEqual(self.codes("Collection", "tpl/landvote",
+                                    f"{self.N}/public-tpl/landvote/collection.json"), {})
+        self.assertEqual(self.codes("Catalog", "tpl", f"{self.N}/public-tpl/catalog.json"), {})
+        self.assertEqual(self.codes("Collection", "barred-owl",
+                                    f"{self.N}/public-barred-owl/collection.json"), {})
+
+    def test_short_id_refused(self):
+        self.assertEqual(self.codes("Collection", "landvote",
+                                    f"{self.N}/public-tpl/landvote/collection.json"),
+                         {"portolan-path-id": vs.HARD})
+
+    def test_old_filename_refused(self):
+        self.assertEqual(self.codes("Collection", "landvote",
+                                    f"{self.N}/public-tpl/landvote/stac-collection.json"),
+                         {"portolan-filename": vs.HARD})
+        self.assertEqual(self.codes("Catalog", "tpl", f"{self.N}/public-tpl/collection.json"),
+                         {"portolan-filename": vs.HARD})
+
+    def test_root_skipped(self):
+        self.assertEqual(self.codes("Catalog", "boettiger-lab",
+                                    f"{self.N}/public-data/stac/catalog.json"), {})
+
+    def test_relative_structural_links_accepted(self):
+        doc = {"links": [{"rel": "self", "href": f"{self.N}/public-tpl/landvote/collection.json"},
+                         {"rel": "root", "href": f"{self.N}/public-data/stac/catalog.json"},
+                         {"rel": "parent", "href": "../catalog.json"}]}
+        self.assertEqual([f.code for f in vs.check_nav_links(doc)], [])

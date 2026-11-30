@@ -289,7 +289,7 @@ def main():
     srcs = list(args.sources)
     if args.bucket:
         seg = f"/{args.dataset}" if args.dataset else ""
-        srcs.append(f"{NRP}/{args.bucket}{seg}/stac-collection.json")
+        srcs.append(f"{NRP}/{args.bucket}{seg}/collection.json")
     if not srcs:
         p.error("provide a collection URL/file or --bucket [--dataset]")
 
@@ -304,7 +304,7 @@ def main():
         reports.append(rep)
         if rep["status"] in ("ok", "partial") and rep["changed"]:
             cid = doc.get("id", "collection")
-            outpath = outdir / f"{cid}.stac-collection.json"
+            outpath = outdir / f"{cid.replace('/', '_')}.collection.json"
             outpath.write_text(json.dumps(doc, indent=2, ensure_ascii=False) + "\n")
             rep["out"] = str(outpath)
 

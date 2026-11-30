@@ -23,7 +23,7 @@ Checks enforced (per AGENTS.md standards):
    classification:classes values.
 
 Usage:
-    python3 scripts/lint-stac-categorical.py path/to/stac-collection.json [...]
+    python3 scripts/lint-stac-categorical.py path/to/collection.json [...]
     python3 scripts/lint-stac-categorical.py --url https://s3-west.nrp-nautilus.io/...
 
 Exit 0 = all checks pass. Exit 1 = one or more failures.
@@ -515,7 +515,7 @@ def lint(source: str) -> list[str]:
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("sources", nargs="+", help="Path(s) or URL(s) to stac-collection.json files")
+    parser.add_argument("sources", nargs="+", help="Path(s) or URL(s) to collection.json files")
     args = parser.parse_args()
 
     all_errors = []

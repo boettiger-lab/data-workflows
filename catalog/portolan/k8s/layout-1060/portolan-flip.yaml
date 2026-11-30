@@ -1,0 +1,66 @@
+# HAND-ROLLED: the generator does not write STAC. Portolan layout, step 2 of #1060: the flip.
+# Refreshes the Portolan files from the old ones one last time, then repoints the root catalog
+# at them, so catalog.json / collection.json become the source. The root as it was is kept at
+# public-data/stac/catalog-pre-portolan.json (to undo: copy it back over catalog.json), and the
+# old-name -> new-name map at public-data/stac/old-names.tsv, which `backport` reads.
+# Run once. `portolan-layout.py flip` refuses if the root already links the Portolan files.
+# STAC-PUBLISH-GUARD: not needed: derives catalog.json and collection.json from the live files and repoints the root's child links; nothing is replaced from outside.
+# PORTOLAN-OLD-NAME: reads the old names to derive the new ones; writes no stac-collection.json.
+#   kubectl create configmap portolan-layout-script -n geo-workflows \
+#     --from-file=scripts/portolan-layout.py --dry-run=client -o yaml | kubectl apply -f -
+#   kubectl apply -n geo-workflows -f catalog/portolan/k8s/layout-1060/portolan-flip.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: portolan-flip
+  namespace: geo-workflows
+  labels: {k8s-app: portolan-flip}
+spec:
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 10800
+  template:
+    metadata: {labels: {k8s-app: portolan-flip}}
+    spec:
+      restartPolicy: Never
+      activeDeadlineSeconds: 3000
+      priorityClassName: opportunistic
+      containers:
+      - name: publish
+        image: ghcr.io/boettiger-lab/datasets:latest
+        imagePullPolicy: Always
+        env:
+        - {name: RCLONE_REMOTE, value: nrp}
+        volumeMounts:
+        - {name: rclone-config, mountPath: /root/.config/rclone, readOnly: true}
+        - {name: script, mountPath: /script, readOnly: true}
+        command:
+        - bash
+        - -c
+        - |-
+          set -euo pipefail
+          R="--retries 10 --low-level-retries 20 --retries-sleep 20s"
+          python3 /script/portolan-layout.py flip /tmp/out
+          for b in $(cut -f2 /tmp/out/plan.tsv | cut -d/ -f1 | sort -u); do
+            rclone copy --checksum /tmp/out/$b nrp:$b $R --include catalog.json --include collection.json \
+              --stats-one-line -v 2>&1 | grep -E 'Copied|ERROR' || true
+          done
+          while IFS=$'\t' read -r src dst; do
+            rclone copyto "nrp:$src" "nrp:$dst" $R && echo "AGENTS $dst"
+          done < /tmp/out/copies.tsv
+          fail=0
+          while IFS=$'\t' read -r old new type moved; do
+            rclone cat "nrp:$new" $R | cmp -s - "/tmp/out/$new" || { echo "MISMATCH $new"; fail=1; }
+          done < /tmp/out/plan.tsv
+          [ "$fail" = 0 ] || exit 1
+          # Every Portolan file is current: keep the old root, then repoint it, last.
+          rclone copyto nrp:public-data/stac/catalog.json nrp:public-data/stac/catalog-pre-portolan.json $R
+          rclone copyto /tmp/out/public-data/stac/old-names.tsv nrp:public-data/stac/old-names.tsv $R
+          rclone copyto /tmp/out/public-data/stac/catalog.json nrp:public-data/stac/catalog.json $R
+          rclone cat nrp:public-data/stac/catalog.json $R | cmp - /tmp/out/public-data/stac/catalog.json
+          echo "OK: flipped; $(wc -l < /tmp/out/plan.tsv) Portolan files are the source"
+        resources:
+          requests: {cpu: '2', memory: 2Gi, ephemeral-storage: 1Gi}
+          limits:   {cpu: '2', memory: 2Gi, ephemeral-storage: 1Gi}
+      volumes:
+      - {name: rclone-config, secret: {secretName: rclone-config}}
+      - {name: script, configMap: {name: portolan-layout-script}}
