@@ -61,6 +61,17 @@ for p in sorted(glob.glob(os.path.join(d, "armada-*.yaml"))):
                 "#     sizes plan/PMTiles pods, so those come from the --hex-memory 16Gi generation\n")
         t = t.replace("          cpu: '4'\n          memory: 2Gi\n", "          cpu: '1'\n          memory: 2Gi\n")
         t = t.replace("imagePullPolicy: Always", "imagePullPolicy: IfNotPresent")
+    if p.endswith("-pmtiles-overview.yaml"):
+        # The z0-6 overview with all ~185 attributes ran 108 min to ~14%: every low-zoom tile
+        # overflowed 500 KB and tippecanoe kept retrying. A parcel is far below a pixel at z0-6
+        # (~2.4 km/px at z6), so attributes there are unusable; z7-14 parts keep them all (#1104).
+        hdr += "#   - overview carries geometry only (ogr2ogr -select _cng_fid, tippecanoe -X): see #1104\n"
+        if "-select _cng_fid" not in t:
+            t = t.replace("ogr2ogr -wrapdateline -datelineoffset 15 -f GeoJSONSeq /vsistdout/ /tmp/overview.parquet",
+                          "ogr2ogr -wrapdateline -datelineoffset 15 -f GeoJSONSeq -select _cng_fid /vsistdout/ /tmp/overview.parquet")
+            t = t.replace("tippecanoe -o /tmp/overview.pmtiles -l $DATASET -r1",
+                          "tippecanoe -o /tmp/overview.pmtiles -l $DATASET -X -r1")
+        assert "-select _cng_fid" in t and "-X -r1" in t, "overview command changed shape"
     if p.endswith("-convert.yaml"):
         hdr += (f"#   - convert ephemeral-storage {CONVERT_EPH}: the source is localized before converting\n"
                 "#   - convert goes via a local GPKG with geometry column geom (datasets#375)\n")

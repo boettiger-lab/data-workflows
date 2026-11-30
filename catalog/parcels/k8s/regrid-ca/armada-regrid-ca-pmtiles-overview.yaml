@@ -4,6 +4,7 @@
 #   - setup-bucket removed: it sets public-read + CORS, never on a private bucket
 #   - RCLONE_S3_NO_CHECK_BUCKET=true: rclone's pre-upload CreateBucket is denied to a scoped key
 #     (no bucket-create right by design), which failed every upload (datasets#373)
+#   - overview carries geometry only (ogr2ogr -select _cng_fid, tippecanoe -X): see #1104
 queue: cboettig
 jobSetId: regrid-ca-pmtiles-overview
 jobs:
@@ -75,8 +76,8 @@ jobs:
         # container's default soft nofile limit (often 1024) and aborts with
         # "Too many open files". `|| true` keeps going if the limit can't be raised.
         ulimit -n 65536 || true
-        ogr2ogr -wrapdateline -datelineoffset 15 -f GeoJSONSeq /vsistdout/ /tmp/overview.parquet \
-          | tippecanoe -o /tmp/overview.pmtiles -l $DATASET -r1 --coalesce-densest-as-needed --drop-densest-as-needed --force -z 6
+        ogr2ogr -wrapdateline -datelineoffset 15 -f GeoJSONSeq -select _cng_fid /vsistdout/ /tmp/overview.parquet \
+          | tippecanoe -o /tmp/overview.pmtiles -l $DATASET -X -r1 --coalesce-densest-as-needed --drop-densest-as-needed --force -z 6
         rclone copyto /tmp/overview.pmtiles nrp:private-parcels-data/regrid-ca/pmtiles-parts/overview.pmtiles
       resources:
         requests:
