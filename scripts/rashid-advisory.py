@@ -8,7 +8,7 @@ uploaded), checked with `rashid check --no-data`, and the findings the shims cre
 dropped. The data pass is not run: rashid reads data only over https.
 
     rashid-advisory.py --yaml catalog/x/k8s/y/*.yaml      # collections a recipe touches
-    rashid-advisory.py https://s3-west.nrp-nautilus.io/<bucket>/<ds>/stac-collection.json
+    rashid-advisory.py https://s3-west.nrp-nautilus.io/<bucket>/<ds>/collection.json
 
 Writes a per-rule summary to stdout and, in CI, to $GITHUB_STEP_SUMMARY.
 """

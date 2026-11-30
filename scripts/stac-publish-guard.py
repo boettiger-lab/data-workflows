@@ -25,6 +25,13 @@ and REFUSES (exit 3, NEW.json untouched) when the new file would undo a change:
     as its default. Build a considered default with scripts/default-style.py (skill
     stac-authoring, Step 5b); there is no override.
 
+  * `layout`: the new file is not Portolan-shaped (#1060). It must be the node's own
+    `catalog.json` (a Catalog) or `collection.json` (a Collection), and its `id` the folder
+    path from the root with the bucket name minus `public-` (`public-tpl/landvote/collection.json`
+    has id `tpl/landvote`). Checked from the new file's `self` link, new collections included;
+    there is no override. `stac-collection.json` is no longer written by hand: the old names are
+    generated from the Portolan files for apps that still read them.
+
 A deliberate change of either kind sets STAC_GUARD_ALLOW=columns,keys (or one of them) in the
 job, which records the decision where a reviewer sees it.
 
@@ -165,6 +172,25 @@ def guard(new: dict, live: dict, allow: set[str]) -> tuple[list[str], list[str]]
     return kept, refused
 
 
+NRP = "https://s3-west.nrp-nautilus.io/"
+PORTOLAN_NAMES = {"Catalog": "catalog.json", "Collection": "collection.json"}
+
+
+def layout(new: dict) -> list[str]:
+    """Refusals for a file that is not Portolan-shaped (#1060)."""
+    me = _base(new)
+    if not me.startswith(NRP) or me.endswith("/public-data/stac/catalog.json"):
+        return []
+    want = PORTOLAN_NAMES.get(new.get("type"))
+    folder, name = me[len(NRP):].rsplit("/", 1) if "/" in me[len(NRP):] else ("", me)
+    if want and name != want:
+        return [f"layout: a {new.get('type')} is published as {folder}/{want}, not {name} (#1060)"]
+    pid = folder.removeprefix("public-")
+    if new.get("id") != pid:
+        return [f"layout: id is {new.get('id')!r}; Portolan's id is the folder path, {pid!r} (#1060)"]
+    return []
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 3:
         print(__doc__, file=sys.stderr)
@@ -172,6 +198,11 @@ def main(argv: list[str]) -> int:
     new_path, live_path = argv[1], argv[2]
     with open(new_path) as f:
         new = json.load(f)  # an unreadable NEW file is a broken job: let it fail loudly
+    bad = layout(new)
+    if bad:
+        for r in bad:
+            print(f"stac-publish-guard: REFUSED {new_path}: {r}", file=sys.stderr)
+        return REFUSE
     try:
         with open(live_path) as f:
             live = json.load(f)
