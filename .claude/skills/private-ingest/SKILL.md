@@ -57,8 +57,10 @@ blocks listing `rustfs` secrets, correctly). Give Carl copy-paste commands. What
 3. Two secrets in `armada-jobs`: `<name>-rw` (`AWS_ACCESS_KEY_ID`/`AWS_SECRET_ACCESS_KEY`) and
    `rclone-config-<name>-rw` (`rclone.conf`, remote **`[nrp]`**, `endpoint =
    https://s3.carlboettiger.info`, `force_path_style = true`).
-4. Prove it in a listing job before building: source lists, output bucket lists, some other
-   private bucket gives `AccessDenied`, and anonymous `curl .../?list-type=2` gives 403 on both.
+4. Prove it in a job before building: source lists, output bucket lists, some other private
+   bucket gives `AccessDenied`, anonymous `curl .../?list-type=2` gives 403 on both, **and a test
+   object can be written and deleted in the output bucket**. Test the write: #1104's first
+   convert ran 15 minutes and then failed its upload.
 
 ⚠️ **`armada-jobs` is shared by every cirrus Armada queue, and any pod there can mount any
 secret in it by name.** Keep the secrets there only for the length of the run. Tell Carl this
@@ -99,6 +101,9 @@ declare each one with a `# DEVIATION` header:
 - **Delete setup-bucket** (both backends) and the k8s `workflow.yaml`, which runs it.
   setup-bucket sets public-read + CORS. Keep `configmap.yaml`: it carries the generator banner.
 - **nodeSelector amd64** in every podSpec.
+- **`RCLONE_S3_NO_CHECK_BUCKET=true`** in every pod: rclone tries CreateBucket before uploading,
+  a scoped key cannot, and every upload fails `AccessDenied` (NRP keys reach every bucket, so
+  NRP never hits it).
 - **Convert ephemeral storage** big enough for the localized source plus scratch (the
   generator sets none on convert).
 
