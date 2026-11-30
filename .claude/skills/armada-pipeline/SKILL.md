@@ -24,7 +24,9 @@ missing slices per 3,780 (~0.1%). See "Closing the retry loop" below; you no lon
 the gap-fill by hand for a raster hex build.
 
 The real reason is that Armada is not bound by the k8s indexed-Job completion cap (~200, an etcd
-pressure limit). Millions of completions are fine. That makes **microslicing** practical, and
+pressure limit). Millions of completions are fine. ⛔ For a vector hex, that means raising
+`--max-completions` yourself: the generator keeps the k8s default of 200 on the Armada backend
+(#1104). That makes **microslicing** practical, and
 microslicing improves four things at once:
 
 | | few large jobs | many small slices |
