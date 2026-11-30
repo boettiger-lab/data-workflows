@@ -1,4 +1,5 @@
 # HAND-ROLLED: the generator does not write STAC. Metadata for #1077: states the matching hex
+# PORTOLAN-OLD-NAME: one-off edit, published 2026-11-28/29 before the collection.json flip (#1100); re-point at collection.json before any re-run
 # columns (CA_Ecoregi and land_area_km2 at every level) on the LIVE ca30x30-ecoregion
 # collection via set_columns.py. Run only AFTER ../ecoregion-hex-parents.yaml has flipped.
 #   kubectl create configmap ecoregion-stac-1077-script -n geo-workflows \

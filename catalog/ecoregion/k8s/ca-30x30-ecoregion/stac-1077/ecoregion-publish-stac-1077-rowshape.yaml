@@ -1,4 +1,5 @@
 # HAND-ROLLED: the generator does not write STAC. #1077 follow-up: one sentence on the
+# PORTOLAN-OLD-NAME: one-off edit, published 2026-11-28/29 before the collection.json flip (#1100); re-point at collection.json before any re-run
 # (cell, ecoregion) row shape near the top of the LIVE res-9 and res-8 hex descriptions,
 # via set_rowshape_note.py.
 #   kubectl create configmap ecoregion-stac-1077-rowshape-script -n geo-workflows \
