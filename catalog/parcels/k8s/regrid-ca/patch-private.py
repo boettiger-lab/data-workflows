@@ -52,6 +52,15 @@ for p in sorted(glob.glob(os.path.join(d, "armada-*.yaml"))):
         t = t.replace("  podSpec:\n    restartPolicy: Never\n",
                       "  podSpec:\n    restartPolicy: Never\n    nodeSelector:\n      kubernetes.io/arch: amd64\n")
     hdr = HDR
+    if p.endswith("-hex.yaml"):
+        # Measured (#1104 probe, 9 chunks incl. the 3 heaviest of 12,869): peak 0.55-1.01 GiB,
+        # 8-14 s per chunk. Hex comes from --hex-memory 2Gi; the generator has no vector hex CPU flag.
+        hdr += ("#   - hex cpu 1 (generator emits 4, no flag): pods run 8-14 s, measured (#1104)\n"
+                "#   - imagePullPolicy IfNotPresent: ~12,900 pods should not each query ghcr.io\n"
+                "#   - hex generated with --hex-memory 2Gi (measured peak 1.01 GiB); --hex-memory also\n"
+                "#     sizes plan/PMTiles pods, so those come from the --hex-memory 16Gi generation\n")
+        t = t.replace("          cpu: '4'\n          memory: 2Gi\n", "          cpu: '1'\n          memory: 2Gi\n")
+        t = t.replace("imagePullPolicy: Always", "imagePullPolicy: IfNotPresent")
     if p.endswith("-convert.yaml"):
         hdr += (f"#   - convert ephemeral-storage {CONVERT_EPH}: the source is localized before converting\n"
                 "#   - convert goes via a local GPKG with geometry column geom (datasets#375)\n")
