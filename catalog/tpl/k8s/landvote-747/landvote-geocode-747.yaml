@@ -1,0 +1,65 @@
+# HAND-ROLLED: re-geocodes an existing table against Census TIGER; cng-datasets has no geocoding step (#747)
+# Rebuilds LandVote geometry so every row lies in its own state (scope on #747, 2026-11-28).
+# Reads the published attributes, TIGER 2024 places/counties/states from public-census, and the
+# TIGER 2024 county subdivision zips straight from Census. Writes ONLY to staging:
+#   s3://public-tpl/landvote/staging-747/landvote.parquet      (geometry + geometry_source + census_geoid)
+#   s3://public-tpl/landvote/staging-747/geocode-report.csv    (one line per row: how it was placed)
+# The flat, hex and PMTiles are then rebuilt from the staged table with cng-datasets.
+#
+#   kubectl create configmap landvote-747-script -n geo-workflows \
+#     --from-file=geocode_747.py=catalog/tpl/k8s/landvote-747/geocode_747.py \
+#     --dry-run=client -o yaml | kubectl apply -f -
+#   kubectl apply -n geo-workflows -f catalog/tpl/k8s/landvote-747/landvote-geocode-747.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: landvote-geocode-747
+  namespace: geo-workflows
+  labels: {k8s-app: landvote-geocode-747}
+spec:
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata: {labels: {k8s-app: landvote-geocode-747}}
+    spec:
+      restartPolicy: Never
+      activeDeadlineSeconds: 3600
+      priorityClassName: opportunistic
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - {matchExpressions: [{key: feature.node.kubernetes.io/pci-10de.present, operator: NotIn, values: ['true']}]}
+      containers:
+      - name: geocode
+        image: ghcr.io/boettiger-lab/datasets:latest
+        imagePullPolicy: Always
+        resources:
+          requests: {cpu: '4', memory: 16Gi, ephemeral-storage: 10Gi}
+          limits:   {cpu: '4', memory: 16Gi, ephemeral-storage: 10Gi}
+        command:
+        - bash
+        - -c
+        - |-
+          set -euo pipefail
+          R="--retries 10 --low-level-retries 20"
+          mkdir -p /work/cousub /work/out
+          for f in landvote.parquet; do rclone copyto nrp:public-tpl/$f /work/$f $R; done
+          for f in place county state; do rclone copyto nrp:public-census/census-2024/$f.parquet /work/$f.parquet $R; done
+          for fp in 01 02 04 05 06 08 09 10 11 12 13 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 44 45 46 47 48 49 50 51 53 54 55 56 60 66 69 72 78; do
+            curl -fsSL --retry 5 -o /work/cousub/tl_2024_${fp}_cousub.zip \
+              https://www2.census.gov/geo/tiger/TIGER2024/COUSUB/tl_2024_${fp}_cousub.zip
+          done
+          ls /work/cousub | wc -l
+          python3 /scripts/geocode_747.py /work/landvote.parquet /work/place.parquet /work/county.parquet \
+            /work/state.parquet /work/cousub /work/out
+          rclone copy /work/out nrp:public-tpl/landvote/staging-747 $R
+          echo Done.
+        volumeMounts:
+        - {name: rclone-config, mountPath: /root/.config/rclone, readOnly: true}
+        - {name: scripts, mountPath: /scripts, readOnly: true}
+        - {name: work, mountPath: /work}
+      volumes:
+      - {name: rclone-config, secret: {secretName: rclone-config}}
+      - {name: scripts, configMap: {name: landvote-747-script}}
+      - {name: work, emptyDir: {sizeLimit: 10Gi}}
