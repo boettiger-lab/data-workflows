@@ -38,6 +38,13 @@ log (`tar czf - catalog | base64 -w0`, then decode it locally). Listing the buck
 - The nimbus nodes are arm64 GB10s. Pin `kubernetes.io/arch: amd64` (cirrus, thelio) unless the
   image is known to be multi-arch.
 - Minimum request is 1 CPU / 1Gi.
+- **Pod slots, not CPU, cap tiny pods.** The kubelet allows 110 pods per node, and cirrus runs
+  ~70 of its own. Armada counts CPU and memory but not pod slots, so it pins more 1-CPU pods to
+  cirrus than fit; they sit `Pending` with `0/6 nodes are available: 1 Too many pods`, which
+  raises alerts. Check free slots (`kubectl get pods -A --field-selector
+  spec.nodeName=<node>,status.phase!=Succeeded,status.phase!=Failed | wc -l` against
+  `.status.allocatable.pods`) and keep each submitted batch below them: 60 at a time fitted in
+  #1104, where 200 did not.
 - In an armada job file, write `command:` as a block list. A flow list (`[bash, -c, |`) does not parse.
 
 ## The key: Carl mints it, you never hold it
