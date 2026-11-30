@@ -1,0 +1,51 @@
+# HAND-ROLLED: the generator does not write STAC. Adds the combined-rollup-h8 asset (#1081) to the
+# live pad-us-4.1-combined collection with rollup_stac.py, behind the publish guard. The rollup data
+# is already at padus-4-1/combined/rollup-h8/ (padus-4-1-combined-rollup-h8.yaml). Run only after
+# the benchmark all-clear.
+#   kubectl create configmap padus-rollup-stac-script -n geo-workflows \
+#     --from-file=rollup_stac.py=catalog/padus/k8s/padus-4-1-combined-rollup-h8/rollup_stac.py \
+#     --dry-run=client -o yaml | kubectl apply -f -
+#   kubectl apply -n geo-workflows -f catalog/padus/k8s/padus-4-1-combined-rollup-h8/padus-4-1-combined-rollup-h8-publish-stac.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: padus-4-1-combined-rollup-h8-publish-stac
+  namespace: geo-workflows
+  labels: {k8s-app: padus-4-1-combined-rollup-h8-publish-stac}
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 604800
+  template:
+    metadata: {labels: {k8s-app: padus-4-1-combined-rollup-h8-publish-stac}}
+    spec:
+      restartPolicy: Never
+      activeDeadlineSeconds: 1800
+      priorityClassName: opportunistic
+      containers:
+      - name: publish
+        image: ghcr.io/boettiger-lab/datasets:latest
+        imagePullPolicy: Always
+        volumeMounts:
+        - {name: rclone-config, mountPath: /root/.config/rclone, readOnly: true}
+        - {name: script, mountPath: /script, readOnly: true}
+        command:
+        - bash
+        - -c
+        - |-
+          set -euo pipefail
+          P=nrp:public-padus/padus-4-1/combined/stac-collection.json
+          test "$(rclone lsf nrp:public-padus/padus-4-1/combined/rollup-h8 --dirs-only | wc -l)" -eq 23
+          curl -fsSL https://raw.githubusercontent.com/boettiger-lab/data-workflows/main/scripts/stac-publish-guard.py -o /tmp/guard.py
+          rclone cat $P > /tmp/live.json
+          cp /tmp/live.json /tmp/c.json
+          python3 /script/rollup_stac.py /tmp/c.json
+          python3 /tmp/guard.py /tmp/c.json /tmp/live.json
+          rclone copyto /tmp/c.json $P --retries 10
+          date -u +"published %Y-%m-%dT%H:%M:%SZ"
+          echo OK
+        resources:
+          requests: {cpu: '1', memory: 1Gi, ephemeral-storage: 1Gi}
+          limits:   {cpu: '1', memory: 1Gi, ephemeral-storage: 1Gi}
+      volumes:
+      - {name: rclone-config, secret: {secretName: rclone-config}}
+      - {name: script, configMap: {name: padus-rollup-stac-script}}

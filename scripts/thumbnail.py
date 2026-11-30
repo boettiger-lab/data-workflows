@@ -3,9 +3,10 @@
 
     scripts/thumbnail.py <collection-url> --out DIR [--size 512] [--bbox W,S,E,N]
 
-Writes DIR/<bucket>/<path>/thumbnail.png and DIR/<bucket>/<path>/stac-collection.json, the
-collection with a `thumbnail` asset (role `thumbnail`, image/png) pointing at it. A collection
-file not named stac-collection.json gets <stem>-thumbnail.png, so neighbours do not collide. Publish both
+Writes DIR/<bucket>/<path>/thumbnail.png and DIR/<bucket>/<path>/collection.json, the
+collection with a `thumbnail` asset (role `thumbnail`, image/png) pointing at it. An old-style
+file sharing its folder (`<name>-stac-collection.json`) gets <stem>-thumbnail.png, so
+neighbours do not collide. Publish both
 with the usual guard (AGENTS.md Step 5); the guard keeps a live thumbnail the new file lacks.
 
 What it draws, in order of preference:
@@ -61,16 +62,16 @@ def absolute(base: str, href: str) -> str:
 
 
 def thumb_name(collection_url: str) -> str:
-    """thumbnail.png beside stac-collection.json; <stem>-thumbnail.png beside any other collection
+    """thumbnail.png beside a node's own file; <stem>-thumbnail.png beside any other collection
     file, so collections sharing a directory (public-cpad) do not overwrite each other's."""
     name = urllib.parse.urlparse(collection_url).path.rsplit("/", 1)[-1]
-    if name == "stac-collection.json":
+    if name in ("collection.json", "catalog.json", "stac-collection.json"):
         return "thumbnail.png"
     return name.removesuffix(".json").removesuffix("-stac-collection").removesuffix("-stac") + "-thumbnail.png"
 
 
 def coll_path(url: str) -> str:
-    """public-x/a/b/stac-collection.json from any https URL of the collection."""
+    """public-x/a/b/collection.json from any https URL of the collection."""
     return urllib.parse.urlparse(url).path.lstrip("/")
 
 

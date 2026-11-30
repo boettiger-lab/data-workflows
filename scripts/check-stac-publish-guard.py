@@ -6,7 +6,8 @@ replaces whatever is live, and undoes every catalog-wide change made since that 
 written: default styles (#881), the column dictionary and rel pmtiles links (#890), asset-key
 renames. scripts/stac-publish-guard.py keeps what can be kept and refuses the rest.
 
-The rule: a catalog file that writes `stac-collection.json` to NRP must either
+The rule: a catalog file that writes a STAC node (`collection.json`, `catalog.json`) to NRP
+must either
 
   * run the guard (mention `stac-publish-guard`), or
   * say why it does not need to:
@@ -16,7 +17,13 @@ The rule: a catalog file that writes `stac-collection.json` to NRP must either
     The usual reason is that the job reads the live collection and edits it in place, so
     nothing added since is lost (the audit fix jobs, the coral-reef-watch extent updates).
 
-A file counts as a writer when it mentions `stac-collection.json` and uploads a local file with
+Portolan names (#1060): a changed file that writes the old name `stac-collection.json` is
+refused too. Publish `collection.json` / `catalog.json`; the old names are generated from them
+for apps that still read them. The job that generates them declares
+
+        # PORTOLAN-OLD-NAME: <reason>
+
+A file counts as a writer when it mentions one of those names and uploads a local file with
 `rclone copyto`/`copy` (source not `nrp:`) or `rclone rcat`, in shell or as a Python argument
 list. That is deliberately broad; a false positive costs one declaration line.
 
@@ -33,15 +40,21 @@ UPLOAD = re.compile(
     r"""|rclone\s+rcat\s"""
     r"""|\[\s*['"]rclone['"]\s*,\s*['"](?:copyto|copy)['"]\s*,\s*(?!f?['"]nrp:)"""
     r"""|\[\s*['"]rclone['"]\s*,\s*['"]rcat['"]""")
-COLLECTION = "stac-collection.json"
+NODE = re.compile(r"(?:collection|catalog)\.json")
+OLD_NAME = "stac-collection.json"
+OLD_DECLARED = re.compile(r"#\s*PORTOLAN-OLD-NAME:\s*\S")
 GUARDED = re.compile(r"stac-publish-guard")
 DECLARED = re.compile(r"#\s*STAC-PUBLISH-GUARD:\s*not needed:\s*\S")
 SUFFIXES = {".yaml", ".yml", ".sh", ".py"}
 
 
 def is_unguarded_writer(text: str) -> bool:
-    return (COLLECTION in text and bool(UPLOAD.search(text))
+    return (bool(NODE.search(text)) and bool(UPLOAD.search(text))
             and not GUARDED.search(text) and not DECLARED.search(text))
+
+
+def writes_old_name(text: str) -> bool:
+    return OLD_NAME in text and bool(UPLOAD.search(text)) and not OLD_DECLARED.search(text)
 
 
 def changed(base: str) -> list[pathlib.Path]:
@@ -58,12 +71,19 @@ def main(argv: list[str]) -> int:
     else:
         print(__doc__, file=sys.stderr)
         return 2
-    bad = [p for p in paths if p.suffix in SUFFIXES and p.is_file()
-           and is_unguarded_writer(p.read_text(errors="replace"))]
+    files = [(p, p.read_text(errors="replace")) for p in paths
+             if p.suffix in SUFFIXES and p.is_file()]
+    bad = [p for p, t in files if is_unguarded_writer(t)]
+    old = [p for p, t in files if writes_old_name(t)]
     for p in bad:
-        print(f"{p}: uploads a stac-collection.json without stac-publish-guard.py. Guard it "
+        print(f"{p}: uploads a STAC node without stac-publish-guard.py. Guard it "
               f"(see the script's docstring), or add `# STAC-PUBLISH-GUARD: not needed: "
               f"<reason>` if it reads the live collection and edits it in place.")
+    for p in old:
+        print(f"{p}: names stac-collection.json in a job that uploads. Read and write the "
+              f"Portolan file instead, collection.json or catalog.json (#1060); the old name is "
+              f"generated from it.")
+    bad = sorted(set(bad) | set(old))
     if not bad:
         print(f"ok: {len(paths)} catalog file(s) checked")
     return 1 if bad else 0

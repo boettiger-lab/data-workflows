@@ -1,0 +1,81 @@
+# HAND-ROLLED: the generator does not write STAC. Publishes the diadromous-species-coasts collection
+# (#1083), its README and the catalog's generic AGENTS.md, and adds a child link to the
+# public-coastal bucket collection. Run only AFTER build.yaml with PUBLISH=1. gen_stac.py runs in
+# the job so each asset's `created` is the live object's Last-Modified; the input sizes and
+# SHA-256s come from raw/diadromous-species-coasts/MANIFEST.tsv. Hex-only: no tiles, style or render.
+#   kubectl create configmap diadromous-1083-stac-files -n geo-workflows \
+#     --from-file=gen_stac.py=catalog/coastal/k8s/diadromous-species-coasts/gen_stac.py \
+#     --from-file=catalog-agents.md=catalog/portolan/k8s/agents-md-1057/catalog-agents.md \
+#     --dry-run=client -o yaml | kubectl apply -f -
+#   kubectl apply -n geo-workflows -f catalog/coastal/k8s/diadromous-species-coasts/publish-stac.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: diadromous-1083-publish-stac
+  namespace: geo-workflows
+  labels: {k8s-app: diadromous-1083-publish-stac}
+spec:
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 10800
+  template:
+    metadata: {labels: {k8s-app: diadromous-1083-publish-stac}}
+    spec:
+      restartPolicy: Never
+      activeDeadlineSeconds: 1800
+      priorityClassName: opportunistic
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - {matchExpressions: [{key: feature.node.kubernetes.io/pci-10de.present, operator: NotIn, values: ['true']}]}
+      containers:
+      - name: publish
+        image: ghcr.io/boettiger-lab/datasets:latest
+        imagePullPolicy: Always
+        env:
+        - {name: PYTHONPATH, value: /usr/lib/python3/dist-packages}
+        volumeMounts:
+        - {name: rclone-config, mountPath: /root/.config/rclone, readOnly: true}
+        - {name: files, mountPath: /files, readOnly: true}
+        command:
+        - bash
+        - -c
+        - |-
+          set -euo pipefail
+          R="--retries 10 --low-level-retries 20 --retries-sleep 20s"
+          D=public-coastal/diadromous-species-coasts
+          curl -fsSL https://raw.githubusercontent.com/boettiger-lab/data-workflows/main/scripts/stac-publish-guard.py -o /tmp/stac-guard/guard.py --create-dirs || exit 1
+          guard_stac() {  # guard_stac <new.json> <nrp:path>; exits the job if the guard refuses
+            case "$2" in *.json) ;; *) return 0 ;; esac
+            rclone cat "$2" > /tmp/stac-guard/live.json 2>/dev/null || : > /tmp/stac-guard/live.json
+            python3 /tmp/stac-guard/guard.py "$1" /tmp/stac-guard/live.json || exit 1
+          }
+          mkdir -p /work/out && cd /work
+          rclone copyto nrp:public-coastal/raw/diadromous-species-coasts/MANIFEST.tsv MANIFEST.tsv $R
+          python3 /files/gen_stac.py /work/out /work/MANIFEST.tsv
+          cp -L /files/catalog-agents.md AGENTS.md
+          rclone copyto out/README.md nrp:$D/README.md $R
+          rclone copyto AGENTS.md nrp:$D/AGENTS.md $R
+          guard_stac out/stac-collection.json nrp:$D/stac-collection.json
+          rclone copyto out/stac-collection.json nrp:$D/stac-collection.json $R
+
+          # Child link on the bucket collection, added only if absent; every other field kept.
+          rclone cat nrp:public-coastal/stac-collection.json > parent.json
+          python3 - <<'PY'
+          import json
+          p = json.load(open("parent.json"))
+          href = "https://s3-west.nrp-nautilus.io/public-coastal/diadromous-species-coasts/stac-collection.json"
+          if not any(l.get("href") == href for l in p["links"]):
+              p["links"].append({"rel": "child", "href": href, "type": "application/json",
+                                 "title": "Diadromous fishes, shrimps and snails: IUCN 2025 ranges on H3 (coasts)"})
+          json.dump(p, open("parent.json", "w"), indent=2, ensure_ascii=False)
+          PY
+          guard_stac parent.json nrp:public-coastal/stac-collection.json
+          rclone copyto parent.json nrp:public-coastal/stac-collection.json $R
+          echo OK
+        resources:
+          requests: {cpu: '1', memory: 1Gi, ephemeral-storage: 1Gi}
+          limits:   {cpu: '1', memory: 1Gi, ephemeral-storage: 1Gi}
+      volumes:
+      - {name: rclone-config, secret: {secretName: rclone-config}}
+      - {name: files, configMap: {name: diadromous-1083-stac-files}}

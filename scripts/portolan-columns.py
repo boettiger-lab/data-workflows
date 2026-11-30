@@ -19,7 +19,7 @@ How the dictionary is built, per collection:
     is lost, and type spellings are not a conflict.
 
 It reads live STAC and publishes nothing. For each collection it writes
-<out>/<bucket>/<path>/stac-collection.json, plus <out>/report.md listing what changed and
+<out>/<bucket>/<path>/collection.json, plus <out>/report.md listing what changed and
 every conflict that needs a human: a column described two different ways, or an asset whose
 coded `values` differ from the dictionary's (usually two different tables in one collection).
 A collection with a conflict is reported and NOT written, so it cannot be uploaded by

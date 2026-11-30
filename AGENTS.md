@@ -10,7 +10,7 @@ directly if it has no skill support.
 
 | skill | load it when |
 |---|---|
-| `stac-authoring` | writing or editing any `stac-collection.json` or dataset README (Steps 5–6) |
+| `stac-authoring` | writing or editing any `collection.json`, `catalog.json` or dataset README (Steps 5–6) |
 | `raster-hexing` | ingesting or re-hexing a GeoTIFF/COG — resolution, reducer, mosaicking |
 | `hex-tuning` | a hex job OOMs, or choosing native/parent H3 resolutions and chunk sizes |
 | `job-troubleshooting` | a job fails, hangs, or a published parquet will not read |
@@ -77,7 +77,7 @@ already-published file: **skill `job-troubleshooting`**.
 
 Canonical STAC/data live on NRP S3 (`s3://public-<bucket>/`, public URL `https://s3-west.nrp-nautilus.io/<bucket>/...`). **This repo does NOT contain STAC JSON or README files.** Never create `catalog/*/stac/`, never `git add` STAC JSON or README.
 
-- Read: `curl https://s3-west.nrp-nautilus.io/<bucket>/stac-collection.json`; list with
+- Read: `curl https://s3-west.nrp-nautilus.io/<bucket>/<dataset>/collection.json`; list with
   `curl "https://s3-west.nrp-nautilus.io/<bucket>/?list-type=2&prefix=<path>/"`. No key needed.
 - Write: only from a publish job in `geo-workflows`, whose `rclone-config` secret is the only write key. Patterns: `catalog/bio-oracle/k8s/licence-886/` (edit the live file in place) and `catalog/ncp/k8s/invest-peru-2019/invest-peru-2019-publish-stac.yaml` (generate it). Files built locally go in through a ConfigMap (up to 1 MiB, binary included).
   **Your machine holds no S3 write key and never should**: keys are kept in as few places
@@ -428,10 +428,17 @@ A ~300K-feature vector run typically takes 1–2 hours.
 **Never write STAC/README into `catalog/<dataset>/stac/`.** Draft and check them in `/tmp/`, then
 publish from a job (Hard Boundary 1), which reads the live collection, runs the guard, and uploads:
 ```bash
-rclone cat nrp:<bucket>/<dataset>/stac-collection.json > /tmp/live.json 2>/dev/null || : > /tmp/live.json
-python3 guard.py /tmp/stac-collection.json /tmp/live.json   # must exit 0
-rclone copyto /tmp/stac-collection.json nrp:<bucket>/<dataset>/stac-collection.json
+rclone cat nrp:<bucket>/<dataset>/collection.json > /tmp/live.json 2>/dev/null || : > /tmp/live.json
+python3 guard.py /tmp/collection.json /tmp/live.json   # must exit 0
+rclone copyto /tmp/collection.json nrp:<bucket>/<dataset>/collection.json
 ```
+
+**The catalog is Portolan-shaped (#1060).** Every node has its own folder: a collection is
+`collection.json`, a grouping node `catalog.json`. Its `id` is the folder path from the root,
+with the bucket name minus `public-` (`public-tpl/landvote/collection.json` has id
+`tpl/landvote`). The guard and `verify-stac.py` refuse anything else. The old
+`stac-collection.json` files are copies generated for apps that still read them
+(`catalog/portolan/k8s/layout-1060/portolan-backport.yaml`); never edit or write one.
 
 **Replacing a live collection goes through `scripts/stac-publish-guard.py`.**
 It keeps the live default styles, renders, `rel: pmtiles` links and README link the new file lacks, and
@@ -442,7 +449,7 @@ script's docstring has the job snippet.
 ⛔ **Do not hand-check the STAC rules — run the gate.**
 
 ```bash
-scripts/verify-stac.py --no-data /tmp/stac-collection.json       # pre-publish (static)
+scripts/verify-stac.py --no-data /tmp/collection.json            # pre-publish (static)
 scripts/verify-stac.py --bucket <bucket> --dataset <dataset>     # post-cluster (full, data-backed)
 ```
 
@@ -461,7 +468,7 @@ In a job, cng-datasets 0.16.0 does both: `cng-datasets style` and `cng-datasets 
 Everything about *what to write* — the user-facing description register, `table:columns`
 placement, SPDX license rules, categorical `values`, hex per-feature duplication notes, `h3:*`
 declarations, point/line notes, default styles — is in **skill `stac-authoring`**. Load it before writing or
-editing any `stac-collection.json` or README.
+editing any `collection.json` or README.
 ### Step 6: Register in the parent sub-catalog
 
 **The STAC catalog is a TREE** — datasets belong in their domain/bucket sub-catalog, not the root.
@@ -525,14 +532,17 @@ and can be banned. Before submitting anything whose pods run over an hour: **ski
 ## S3 Bucket Layout
 
 ```
-# Vector                                # Raster
-bucket/                                 bucket/
-├── raw/                                ├── raw/
-├── dataset.parquet                     ├── dataset-cog.tif
-├── dataset.pmtiles                     ├── dataset/hex/h0={cell}/data_0.parquet
-├── dataset/hex/h0={cell}/data_0.parquet├── README.md
-├── README.md                           └── stac-collection.json
-└── stac-collection.json
+bucket/
+├── raw/
+├── catalog.json                      # the bucket's node, id <bucket minus public->
+├── dataset.parquet                   # vector
+├── dataset.pmtiles                   # vector
+├── dataset-cog.tif                   # raster
+└── dataset/
+    ├── collection.json               # id <bucket minus public->/dataset
+    ├── README.md
+    ├── AGENTS.md
+    └── hex/h0={cell}/data_0.parquet
 ```
 
 `raw/` holds only upstream input staged for a build in progress, and is emptied when the build

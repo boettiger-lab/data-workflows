@@ -228,13 +228,13 @@ def targets_from_yaml(text: str) -> set[tuple[str, str]]:
 
 def derive_url(bucket: str, dataset: str) -> str:
     """Collection URL from --bucket/--dataset, per the catalog's self-link convention:
-    https://s3-west.nrp-nautilus.io/<bucket>/<dataset>/stac-collection.json
-    A dataset of '' (bucket-level collection) → …/<bucket>/stac-collection.json.
+    https://s3-west.nrp-nautilus.io/<bucket>/<dataset>/collection.json
+    A dataset of '' (bucket-level collection) → …/<bucket>/collection.json (#1060).
     """
     bucket = bucket.strip("/")
     dataset = (dataset or "").strip("/")
     path = f"{bucket}/{dataset}" if dataset else bucket
-    return f"{NRP}/{path}/stac-collection.json"
+    return f"{NRP}/{path}/collection.json"
 
 
 def _collection_exists(url: str) -> bool:
@@ -251,7 +251,7 @@ def resolve_collection_url(bucket: str, dataset: str, exists=_collection_exists)
 
     Many datasets share an enclosing collection rather than carrying their own:
     `public-ncp/invest-peru-2019/carbon-total` is an asset of
-    `public-ncp/invest-peru-2019/stac-collection.json`, and whole buckets such as
+    `public-ncp/invest-peru-2019/collection.json`, and whole buckets such as
     public-carbon keep one collection at the root. So try the dataset, then each parent
     prefix, then the bucket root. Jumping straight to the bucket root skips the
     intermediate collection that actually holds the data (#903).
@@ -507,23 +507,24 @@ def check_nav_links(doc: dict) -> list[Finding]:
                                 f"missing required navigation link rel='{rel}'."))
             continue
         href = got[0].get("href", "")
-        if not href.startswith(("http://", "https://")):
+        # self is absolute; root and parent may be relative (Portolan, #1060), resolved
+        # against self.
+        if not href or (rel == "self" and not href.startswith(("http://", "https://"))):
             out.append(Finding(HARD, f"nav-{rel}-malformed",
                                 f"rel='{rel}' link href is not an absolute URL: {href!r}."))
 
     # root should point at the canonical root catalog
     root = by_rel.get("root")
-    if root and "public-data/stac/catalog.json" not in root[0].get("href", ""):
+    if root and "public-data/stac/catalog.json" not in urllib.parse.urljoin(
+            self_href, root[0].get("href", "")):
         out.append(Finding(ADVISORY, "nav-root-noncanonical",
                             f"rel='root' is {root[0].get('href')!r}; canonical root is "
                             f"{NRP}/public-data/stac/catalog.json."))
 
     # child is optional (leaf collections have none) but must be well-formed if present
     for c in by_rel.get("child", []):
-        if not c.get("href", "").startswith(("http://", "https://")):
-            out.append(Finding(HARD, "nav-child-malformed",
-                                f"a rel='child' link href is not an absolute URL: "
-                                f"{c.get('href')!r}."))
+        if not c.get("href", ""):
+            out.append(Finding(HARD, "nav-child-malformed", "a rel='child' link has no href."))
         if c.get("rel") == "item":
             out.append(Finding(HARD, "nav-child-is-item",
                                 "sub-collections must use rel='child', not 'item' "
@@ -1611,6 +1612,37 @@ def _is_mirror(doc: dict) -> bool:
     return all(name(p) != name(hosts[0]) for p in producers)
 
 
+PORTOLAN_NAMES = {"Catalog": "catalog.json", "Collection": "collection.json"}
+
+
+def path_id(self_href: str) -> str:
+    """Portolan id (#1060): the node's folder path from the catalog root, with the bucket
+    name minus `public-`. public-tpl/landvote/collection.json -> tpl/landvote."""
+    key = self_href.removeprefix(NRP + "/")
+    return key.rsplit("/", 1)[0].removeprefix("public-") if "/" in key else ""
+
+
+def check_portolan_layout(doc: dict) -> list[Finding]:
+    """Portolan names a node by its type and its id by its folder path (#1060).
+    `self` must be the node's own catalog.json / collection.json on NRP, and `id` its
+    path id. Skipped for the root catalog."""
+    self_href = next((l.get("href", "") for l in doc.get("links", [])
+                      if l.get("rel") == "self"), "")
+    if not self_href.startswith(NRP + "/") or self_href.endswith("/public-data/stac/catalog.json"):
+        return []
+    out = []
+    want = PORTOLAN_NAMES.get(doc.get("type"))
+    if want and not self_href.endswith("/" + want):
+        out.append(Finding(HARD, "portolan-filename",
+                           f"a {doc.get('type')} is published as `{want}` in its own folder; "
+                           f"`self` is {self_href} (#1060)."))
+    elif doc.get("id") != path_id(self_href):
+        out.append(Finding(HARD, "portolan-path-id",
+                           f"id is {doc.get('id')!r}; Portolan's id is the folder path from the "
+                           f"root, {path_id(self_href)!r} (bucket name without `public-`, #1060)."))
+    return out
+
+
 def check_portolan_metadata(doc: dict) -> list[Finding]:
     """Portolan metadata that is additive and cheap to carry (#761 dry run, rashid 0.4.0).
     Every finding is ADVISORY until the catalog is backfilled: no collection carries these
@@ -1745,6 +1777,7 @@ STATIC_CHECKS = [
     check_thumbnail,
     check_citation,
     check_portolan_metadata,
+    check_portolan_layout,
     check_partition_storage,
     check_tree,
     check_cng_fid,
