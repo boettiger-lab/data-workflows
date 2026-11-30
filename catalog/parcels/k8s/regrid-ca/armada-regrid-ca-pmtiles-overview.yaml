@@ -2,6 +2,8 @@
 #   - AWS_HTTPS 'true': s3.carlboettiger.info is https-only; profiles have no https key
 #   - nodeSelector kubernetes.io/arch=amd64: the image is amd64-only (boettiger-lab/datasets#374)
 #   - setup-bucket removed: it sets public-read + CORS, never on a private bucket
+#   - RCLONE_S3_NO_CHECK_BUCKET=true: rclone's pre-upload CreateBucket is denied to a scoped key
+#     (no bucket-create right by design), which failed every upload (datasets#373)
 queue: cboettig
 jobSetId: regrid-ca-pmtiles-overview
 jobs:
@@ -30,6 +32,8 @@ jobs:
         value: s3.carlboettiger.info
       - name: AWS_PUBLIC_ENDPOINT
         value: s3.carlboettiger.info
+      - name: RCLONE_S3_NO_CHECK_BUCKET
+        value: 'true'
       - name: AWS_HTTPS
         value: 'true'
       - name: AWS_VIRTUAL_HOSTING

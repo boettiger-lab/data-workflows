@@ -11,6 +11,8 @@ HDR = (
     "#   - AWS_HTTPS 'true': s3.carlboettiger.info is https-only; profiles have no https key\n"
     "#   - nodeSelector kubernetes.io/arch=amd64: the image is amd64-only (boettiger-lab/datasets#374)\n"
     "#   - setup-bucket removed: it sets public-read + CORS, never on a private bucket\n"
+    "#   - RCLONE_S3_NO_CHECK_BUCKET=true: rclone's pre-upload CreateBucket is denied to a scoped key\n"
+    "#     (no bucket-create right by design), which failed every upload (datasets#373)\n"
 )
 CONVERT_EPH = "150Gi"  # 18.9 GiB GDB + its GPKG copy, then GPKG + DuckDB sort spill
 
@@ -44,6 +46,8 @@ for p in sorted(glob.glob(os.path.join(d, "armada-*.yaml"))):
         t = t.split("\nqueue:", 1)[1]
         t = "queue:" + t
     t = t.replace("- name: AWS_HTTPS\n        value: 'false'", "- name: AWS_HTTPS\n        value: 'true'")
+    if "RCLONE_S3_NO_CHECK_BUCKET" not in t:
+        t = t.replace("      - name: AWS_HTTPS\n", "      - name: RCLONE_S3_NO_CHECK_BUCKET\n        value: 'true'\n      - name: AWS_HTTPS\n")
     if "nodeSelector:" not in t:
         t = t.replace("  podSpec:\n    restartPolicy: Never\n",
                       "  podSpec:\n    restartPolicy: Never\n    nodeSelector:\n      kubernetes.io/arch: amd64\n")
