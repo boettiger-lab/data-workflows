@@ -64,6 +64,15 @@ blocks listing `rustfs` secrets, correctly). Give Carl copy-paste commands. What
 secret in it by name.** Keep the secrets there only for the length of the run. Tell Carl this
 explicitly, and say so again if other people have queues by then (`armadactl -c cirrus get queues`).
 
+## Localize or stream?
+
+Pick per node, not per habit. **Stream** (`/vsis3/`, DuckDB `s3://`) on fast networks with little
+ephemeral storage, which is NRP's usual shape. **Localize** (one sequential rclone copy, then local
+reads) when the node has a slow link but fast, roomy local disk: thelio has 1 Gbit and NVMe with
+~7 TB allocatable, and copied the 19 GB GDB in ~3 min (~105 MB/s, line rate). A FileGDB or GPKG
+read through format-level random access over a slow link is the worst case. Request ephemeral
+storage for whatever you localize (the generator sets none on convert, datasets#373).
+
 ## Generating
 
 Write a profile (`--profile path.yaml`) with `s3_endpoint`/`s3_public_endpoint`
