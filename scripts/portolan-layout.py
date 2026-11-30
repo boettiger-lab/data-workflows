@@ -20,6 +20,10 @@ Mapping, per node reached from the root:
   * a Collection `<dir>/stac-collection.json` -> `<dir>/collection.json`;
   * a Collection `<dir>/<name>-stac-collection.json` or `<dir>/<name>-stac.json`, which shares
     its folder -> `<dir>/<name>/collection.json`.
+Each node's `id` becomes its folder path from the root, as Portolan requires of nested
+collections: the bucket name without `public-`, then the folders below it
+(`public-tpl/landvote/collection.json` -> `tpl/landvote`). The live files keep their old
+ids until they stop being the source.
 Links between nodes in the same bucket become relative; links to the root or another bucket
 stay absolute. `self` is the node's new absolute URL. Asset hrefs are absolute and data does
 not move, so assets are unchanged; a relative href (./AGENTS.md, ./README.md) of a node that
@@ -86,6 +90,11 @@ def bucket(url: str) -> str:
     return key_of(url).split("/", 1)[0]
 
 
+def path_id(url: str) -> str:
+    """Portolan id: folder path from the root, bucket without its `public-` prefix."""
+    return posixpath.dirname(key_of(url)).removeprefix("public-")
+
+
 def relative(target: str, frm: str) -> str:
     """href for target as written in the document at frm."""
     rel = posixpath.relpath(key_of(target), posixpath.dirname(key_of(frm)))
@@ -94,6 +103,7 @@ def relative(target: str, frm: str) -> str:
 
 def transform(doc: dict, old: str, new: str, mapping: dict[str, str]) -> dict:
     out = json.loads(json.dumps(doc))
+    out["id"] = path_id(new)
     moved = posixpath.dirname(old) != posixpath.dirname(new)
 
     def rebase(href: str) -> str:
