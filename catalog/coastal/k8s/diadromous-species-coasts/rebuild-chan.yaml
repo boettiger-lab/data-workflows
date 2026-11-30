@@ -48,6 +48,7 @@ spec:
         - |-
           set -euo pipefail
           R="--retries 10 --low-level-retries 20 --s3-no-check-bucket"
+          rclone purge nrp:public-coastal/diadromous-species-coasts/staging-chan/ 2>/dev/null || true
           mkdir -p /work/raw /work/out
           cp -L /files/chan.csv /work/raw/Diadromous_species_JCF_Chan_annotated_2026-11-30.csv
           f=/work/raw/Diadromous_species_JCF_Chan_annotated_2026-11-30.csv

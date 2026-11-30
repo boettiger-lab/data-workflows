@@ -66,6 +66,9 @@ VALID = {"Plicofollis tenuispinis": "valid as written (Eschmeyer's Catalog)",
          "Awaous transandeanus": "valid as written (Eschmeyer's Catalog)",
          "Potimirim brasiliana": "valid as written (DecaNet)",
          "Macrobrachium ustulatum": "valid as written (DecaNet)"}
+# The list's own name, spelling-corrected, for names Chan updated: IUCN may still file the range
+# under it (Carangoides malabaricus), so it is tried after his name.
+PRIOR = {"Carangaoides malabaricus": "Carangoides malabaricus", "Cephalocassia jatia": "Cephalocassis jatia"}
 DROP = {"Rhinogobius sp.", "Schismatogobius sp."}
 ANNOT = ["matched_name", "name_status", "iucn_range", "iucn_name", "iucn_id", "match_evidence",
          "gbif_record", "gbif_accepted_record", "iucn_assessment"]
@@ -179,7 +182,7 @@ def main(chan_csv, out, cells=True):
 
     for s in sp.values():
         g = s["gbif"]; acc = g.get("species"); akey = g.get("speciesKey")
-        by_name = by_sci.get(s["matched"])
+        by_name = by_sci.get(s["matched"]) or by_sci.get(PRIOR.get(s["name"], s["name"]))
         by_acc = None if s["valid_as_written"] else by_sci.get(acc)
         syn = sorted(key_names.get(akey, set())) if (akey and not s["valid_as_written"]) else []
         by_key = min((by_sci[n] for n in syn), default=None)
