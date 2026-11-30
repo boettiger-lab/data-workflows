@@ -35,9 +35,9 @@
 #     --source-url s3://private-parcels-ca/ReGRID_Nov2026.gdb --layer CA_Parcels \
 #     --expect-features 12868224 --h3-resolution 11 --parent-resolutions 10,9,8,0 --polyfill overlap \
 #     --row-group-size 10000 --convert-memory 32Gi --hex-memory 16Gi --pmtiles-chunks 8 \
-#     (hex file: same command with --hex-memory 2Gi, from the measured probe; see its header) \
 #     --max-completions 13000 --backend armada --namespace armada-jobs --armada-queue cboettig \
 #     --priority-class '' --node-affinity none --output-dir catalog/parcels/k8s/regrid-ca
+# The hex file comes from the same command with --hex-memory 2Gi (measured probe; see its header).
 # Submit hex in batches of 200 (one 21 MB submit is too large for the API), indexes < the plan's
 # chunk count (12,869) only: higher indexes start a pod and exit with nothing to do.
 name: private-parcels-cirrus
