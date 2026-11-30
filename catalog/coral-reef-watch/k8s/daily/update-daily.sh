@@ -346,7 +346,7 @@ for line in sys.stdin:
   start=$(date -u -d "$cutoff" +%F)
   # STAC-PUBLISH-GUARD: not needed: reads each live collection and changes only its temporal start
   for c in "${PRODUCTS[@]/#/$PREFIX/}"; do
-    stac="nrp:$BUCKET/$c/stac-collection.json"
+    stac="nrp:$BUCKET/$c/collection.json"
     rclone cat "$stac" > "$WORK/stac.json" 2>/dev/null || continue
     python3 - "$WORK/stac.json" "$start" <<'EOF'
 import json, sys

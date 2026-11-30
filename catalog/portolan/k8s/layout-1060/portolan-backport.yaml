@@ -1,0 +1,57 @@
+# HAND-ROLLED: the generator does not write STAC. Portolan layout after the flip (#1060): write
+# each old-named stac-collection.json from its Portolan file, for apps that still read the old
+# URLs. Re-run by hand after a publish until those apps have moved (step 3 deletes the old
+# names). Only files whose bytes changed are uploaded.
+# STAC-PUBLISH-GUARD: not needed: regenerates the old-name copies from the Portolan source; nothing is replaced from outside.
+# PORTOLAN-OLD-NAME: this job is what writes the old names, generated from the Portolan files.
+#   kubectl create configmap portolan-layout-script -n geo-workflows \
+#     --from-file=scripts/portolan-layout.py --dry-run=client -o yaml | kubectl apply -f -
+#   kubectl delete job -n geo-workflows portolan-backport --ignore-not-found
+#   kubectl apply -n geo-workflows -f catalog/portolan/k8s/layout-1060/portolan-backport.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: portolan-backport
+  namespace: geo-workflows
+  labels: {k8s-app: portolan-backport}
+spec:
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 10800
+  template:
+    metadata: {labels: {k8s-app: portolan-backport}}
+    spec:
+      restartPolicy: Never
+      activeDeadlineSeconds: 3000
+      priorityClassName: opportunistic
+      containers:
+      - name: publish
+        image: ghcr.io/boettiger-lab/datasets:latest
+        imagePullPolicy: Always
+        env:
+        - {name: RCLONE_REMOTE, value: nrp}
+        volumeMounts:
+        - {name: rclone-config, mountPath: /root/.config/rclone, readOnly: true}
+        - {name: script, mountPath: /script, readOnly: true}
+        command:
+        - bash
+        - -c
+        - |-
+          set -euo pipefail
+          R="--retries 10 --low-level-retries 20 --retries-sleep 20s"
+          python3 /script/portolan-layout.py backport /tmp/out
+          for b in $(cut -f1 /tmp/out/backport.tsv | cut -d/ -f1 | sort -u); do
+            rclone copy --checksum /tmp/out/$b nrp:$b $R --include '*stac-collection.json' --include '*-stac.json' \
+              --stats-one-line -v 2>&1 | grep -E 'Copied|ERROR' || true
+          done
+          fail=0
+          while IFS=$'\t' read -r old new; do
+            rclone cat "nrp:$old" $R | cmp -s - "/tmp/out/$old" || { echo "MISMATCH $old"; fail=1; }
+          done < /tmp/out/backport.tsv
+          [ "$fail" = 0 ] && echo "OK: $(wc -l < /tmp/out/backport.tsv) old-named files match"
+          exit $fail
+        resources:
+          requests: {cpu: '2', memory: 2Gi, ephemeral-storage: 1Gi}
+          limits:   {cpu: '2', memory: 2Gi, ephemeral-storage: 1Gi}
+      volumes:
+      - {name: rclone-config, secret: {secretName: rclone-config}}
+      - {name: script, configMap: {name: portolan-layout-script}}

@@ -23,7 +23,7 @@ The PMTiles footer is read only to **validate** the field set (and to catch the
 rare genuine-subset case, e.g. SVI, where tippecanoe really did drop columns).
 
 Usage:
-    mirror-pmtiles-columns.py <stac-collection.json | https-url> [--out FILE]
+    mirror-pmtiles-columns.py <collection.json | https-url> [--out FILE]
         Transform one collection; write the updated JSON to --out (default:
         /tmp/<id>-pmtiles.json) and print a per-asset report.
 
@@ -179,7 +179,7 @@ def mirror(doc: dict) -> list:
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("source", help="stac-collection.json path or https URL")
+    ap.add_argument("source", help="collection.json path or https URL")
     ap.add_argument("--out", help="output file (default /tmp/<id>-pmtiles.json)")
     args = ap.parse_args()
 

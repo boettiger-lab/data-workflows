@@ -164,9 +164,9 @@ def main():
         base = f"{prefix}/{p}"
         stac_path = f"{work}/{p}.json"
         try:
-            text = rclone("cat", f"nrp:{bucket}/{base}/stac-collection.json")
+            text = rclone("cat", f"nrp:{bucket}/{base}/collection.json")
         except subprocess.CalledProcessError:
-            print(f"{p}: no stac-collection.json, skipping")
+            print(f"{p}: no collection.json, skipping")
             continue
         coll = json.loads(text)
         before = json.dumps(coll, sort_keys=True)
@@ -266,7 +266,7 @@ def main():
         if DRY_RUN:
             print(f"{p}: dry run, wrote {stac_path}")
             continue
-        rclone("copyto", stac_path, f"nrp:{bucket}/{base}/stac-collection.json")
+        rclone("copyto", stac_path, f"nrp:{bucket}/{base}/collection.json")
         print(f"{p}: {len(dated)} COGs, assets {sorted(k for k in assets if '-cog' in k)[:3]}...")
     if failed:
         sys.exit(f"no BAA levels found for {', '.join(failed)}")

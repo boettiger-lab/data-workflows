@@ -1,0 +1,111 @@
+# HAND-ROLLED: the inputs are already res-5 H3 tables, so there is no vector or raster for
+# cng-datasets to convert; this only partitions them by h0 (#1083).
+# Scope (#1083, narrowed 2026-11-28): the IUCN layer and the annotated species list only; no
+# sdm/, sdm-stack/ or sdm-stack-marine/.
+#   - Copies iucn/species-h5.parquet and iucn/richness-h5.parquet from the cirrus public
+#     scratch bucket (written 2026-11-28 by SchmidtDSE/coasts analysis/diadromous-species,
+#     commit 43604e5) to raw/diadromous-species-coasts/ with size, SHA-256 and access time
+#     (MANIFEST.tsv).
+#   - Writes iucn/species/hex/ and iucn/richness/hex/ partitioned by h0, with h0 added from h5.
+#   - species.csv is data/Diadromous_species_JCF_Chan.csv from SchmidtDSE/coasts at 43604e5
+#     (private repo), passed in by ConfigMap.
+# Default PUBLISH=0 writes everything under diadromous-species-coasts/staging/; PUBLISH=1 writes
+# the same files to the collection's live paths.
+#   gh api repos/SchmidtDSE/coasts/contents/data/Diadromous_species_JCF_Chan.csv?ref=43604e5 \
+#     -H 'Accept: application/vnd.github.raw' > /tmp/species.csv
+#   kubectl create configmap diadromous-1083-species -n geo-workflows --from-file=species.csv=/tmp/species.csv
+#     (create, not apply: the 476 KB CSV is over apply's 256 KB last-applied annotation limit)
+#   kubectl apply -n geo-workflows -f catalog/coastal/k8s/diadromous-species-coasts/build.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: diadromous-1083-build
+  namespace: geo-workflows
+  labels: {k8s-app: diadromous-1083-build}
+spec:
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata: {labels: {k8s-app: diadromous-1083-build}}
+    spec:
+      restartPolicy: Never
+      activeDeadlineSeconds: 1800
+      priorityClassName: opportunistic
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - {matchExpressions: [{key: feature.node.kubernetes.io/pci-10de.present, operator: NotIn, values: ['true']}]}
+      containers:
+      - name: build
+        image: ghcr.io/boettiger-lab/datasets:latest
+        imagePullPolicy: Always
+        env:
+        - {name: PUBLISH, value: '0'}
+        - name: AWS_ACCESS_KEY_ID
+          valueFrom: {secretKeyRef: {name: aws, key: AWS_ACCESS_KEY_ID}}
+        - name: AWS_SECRET_ACCESS_KEY
+          valueFrom: {secretKeyRef: {name: aws, key: AWS_SECRET_ACCESS_KEY}}
+        - {name: AWS_S3_ENDPOINT, value: rook-ceph-rgw-nautiluss3.rook}
+        volumeMounts:
+        - {name: rclone-config, mountPath: /root/.config/rclone, readOnly: true}
+        - {name: species, mountPath: /species, readOnly: true}
+        command:
+        - bash
+        - -c
+        - |-
+          set -euo pipefail
+          R="--retries 10 --low-level-retries 20 --s3-no-check-bucket"
+          SRC=https://s3.carlboettiger.info/public-output/coasts-diadromous/iucn
+          if [ "$PUBLISH" = "1" ]; then OUT=s3://public-coastal/diadromous-species-coasts; ONRP=nrp:public-coastal/diadromous-species-coasts;
+          else OUT=s3://public-coastal/diadromous-species-coasts/staging; ONRP=nrp:public-coastal/diadromous-species-coasts/staging; fi
+          export OUT
+          mkdir -p /work/in && cd /work
+          printf 'file\tbytes\tsha256\turl\taccessed_utc\n' > in/MANIFEST.tsv
+          for f in species-h5 richness-h5; do
+            curl -fsSL --retry 5 -o in/$f.parquet "$SRC/$f.parquet"
+            printf '%s\t%s\t%s\t%s\t%s\n' $f.parquet "$(stat -c %s in/$f.parquet)" \
+              "$(sha256sum in/$f.parquet | cut -d' ' -f1)" "$SRC/$f.parquet" "$(date -u +%FT%TZ)" >> in/MANIFEST.tsv
+          done
+          cp /species/species.csv in/species.csv
+          printf '%s\t%s\t%s\t%s\t%s\n' species.csv "$(stat -c %s in/species.csv)" "$(sha256sum in/species.csv | cut -d' ' -f1)" \
+            "SchmidtDSE/coasts@43604e5:data/Diadromous_species_JCF_Chan.csv" "$(date -u +%FT%TZ)" >> in/MANIFEST.tsv
+          cat in/MANIFEST.tsv
+          rclone copy in nrp:public-coastal/raw/diadromous-species-coasts/ $R
+          python3 - <<'PY'
+          import duckdb, os
+          out = os.environ["OUT"]
+          con = duckdb.connect()
+          con.execute("INSTALL httpfs; LOAD httpfs; INSTALL h3 FROM community; LOAD h3").fetchall()
+          con.execute(f"""CREATE SECRET s3 (TYPE S3, KEY_ID '{os.environ["AWS_ACCESS_KEY_ID"]}',
+              SECRET '{os.environ["AWS_SECRET_ACCESS_KEY"]}', ENDPOINT '{os.environ["AWS_S3_ENDPOINT"]}',
+              URL_STYLE 'path', USE_SSL false)""").fetchall()
+          for name in ("species", "richness"):
+              src = f"/work/in/{name}-h5.parquet"
+              print(name, con.sql(f"DESCRIBE SELECT * FROM read_parquet('{src}')").fetchall())
+              con.execute(f"""CREATE TABLE {name} AS
+                              SELECT * REPLACE (h5::UBIGINT AS h5), h3_cell_to_parent(h5::UBIGINT, 0)::BIGINT AS h0
+                              FROM read_parquet('{src}')""").fetchall()
+              n, cells, bad = con.execute(f"""SELECT COUNT(*), COUNT(DISTINCT h5),
+                  COUNT(*) FILTER (WHERE NOT h3_is_valid_cell(h5) OR h3_get_resolution(h5) <> 5) FROM {name}""").fetchall()[0]
+              print(f"{name}: rows {n} cells {cells} invalid-or-not-res5 {bad}", flush=True)
+              assert bad == 0
+              con.execute(f"""COPY (SELECT * FROM {name} ORDER BY h0, h5) TO '{out}/iucn/{name}/hex'
+                              (FORMAT PARQUET, COMPRESSION ZSTD, PARTITION_BY (h0), WRITE_PARTITION_COLUMNS true,
+                               OVERWRITE_OR_IGNORE true, FILENAME_PATTERN 'data_{{i}}')""").fetchall()
+              back = con.execute(f"SELECT COUNT(*) FROM read_parquet('{out}/iucn/{name}/hex/h0=*/data_0.parquet')").fetchall()[0][0]
+              assert back == n, (name, back, n)
+          print(con.sql("SELECT COUNT(DISTINCT id_no) species, COUNT(DISTINCT sci_name) names FROM species").fetchall())
+          print(con.sql("SELECT taxon, life_history, COUNT(DISTINCT id_no) FROM species GROUP BY ALL ORDER BY ALL").fetchall())
+          print(con.sql("SELECT MAX(species), SUM(fish+shrimp+snail = species::INT)::INT ok_rows, COUNT(*) FROM richness").fetchall())
+          PY
+          rclone copyto /work/in/species.csv $ONRP/species.csv $R
+          rclone lsf -R $ONRP/ | wc -l
+          echo OK
+        resources:
+          requests: {cpu: '1', memory: 2Gi, ephemeral-storage: 2Gi}
+          limits:   {cpu: '1', memory: 2Gi, ephemeral-storage: 2Gi}
+      volumes:
+      - {name: rclone-config, secret: {secretName: rclone-config}}
+      - {name: species, configMap: {name: diadromous-1083-species}}
+      - {name: work, emptyDir: {sizeLimit: 2Gi}}

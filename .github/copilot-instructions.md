@@ -30,7 +30,7 @@ Detailed reference guides are in `.claude/skills/`. **Do not read these proactiv
 
 | Skill file | When to load |
 |---|---|
-| `.claude/skills/stac-authoring/SKILL.md` | Writing or editing any `stac-collection.json` or dataset README |
+| `.claude/skills/stac-authoring/SKILL.md` | Writing or editing any `collection.json`, `catalog.json` or dataset README |
 | `.claude/skills/raster-hexing/SKILL.md` | Ingesting or re-hexing a GeoTIFF/COG — resolution, reducer, mosaicking |
 | `.claude/skills/hex-tuning/SKILL.md` | A hex job OOMs, or choosing native/parent H3 resolutions and chunk sizes |
 | `.claude/skills/job-troubleshooting/SKILL.md` | A job fails, hangs, or a published parquet will not read |
