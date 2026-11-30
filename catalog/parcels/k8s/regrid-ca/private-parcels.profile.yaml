@@ -27,6 +27,17 @@
 #   armada-regrid-ca-repartition.yaml (after hex)  +  armada-regrid-ca-pmtiles-merge.yaml (after parts+overview)
 #   armada-regrid-ca-checksums.yaml
 # Never submit a setup-bucket step against this bucket.
+#
+# FULL GENERATION COMMAND (the configmap banner drops most of these flags). Run it as an Armada
+# job (cirrus has no local GDAL), then `python3 patch-private.py`:
+#   cng-datasets workflow --profile catalog/parcels/k8s/regrid-ca/private-parcels.profile.yaml \
+#     --dataset regrid-ca --bucket private-parcels-data \
+#     --source-url s3://private-parcels-ca/ReGRID_Nov2026.gdb --layer CA_Parcels \
+#     --expect-features 12868224 --h3-resolution 11 --parent-resolutions 10,9,8,0 --polyfill overlap \
+#     --row-group-size 10000 --convert-memory 32Gi --hex-memory 16Gi --pmtiles-chunks 8 \
+#     --max-completions 13000 --backend armada --namespace armada-jobs --armada-queue cboettig \
+#     --priority-class '' --node-affinity none --output-dir catalog/parcels/k8s/regrid-ca
+# Submit the 13,000-job hex file in batches (one 21 MB submit is too large for the API).
 name: private-parcels-cirrus
 s3_endpoint: s3.carlboettiger.info
 s3_public_endpoint: s3.carlboettiger.info
