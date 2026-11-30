@@ -6,6 +6,9 @@
 # uploads only files whose bytes changed, so the job is idempotent and safe to re-run after
 # any live edit. The 7 collections that share a folder (public-cpad, public-indigenous/landmark)
 # get their own subfolder, with the generic AGENTS.md (#1057) copied in.
+# Step 1 only: after the flip (portolan-flip.yaml) `plan` refuses to run, since the Portolan
+# files are then the source; portolan-backport.yaml writes the old names from them.
+# PORTOLAN-OLD-NAME: reads the old names to derive the new ones; writes no stac-collection.json.
 # STAC-PUBLISH-GUARD: not needed: never writes a stac-collection.json; it derives catalog.json and collection.json from the live files, which are not touched.
 #   kubectl create configmap portolan-layout-script -n geo-workflows \
 #     --from-file=scripts/portolan-layout.py --dry-run=client -o yaml | kubectl apply -f -

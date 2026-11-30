@@ -29,7 +29,7 @@ conservation-almanac funding is VARIES → keep & SUM).
 USAGE
 -----
     scripts/audit-feature-dup.py <parquet-url|s3-url> --key COL [--cols a,b,...]
-    scripts/audit-feature-dup.py <stac-collection-url> --asset <asset-key> --key COL
+    scripts/audit-feature-dup.py <collection-url> --asset <asset-key> --key COL
 
 Runs entirely on the duckdb-geo MCP (cluster metal, internal S3) — never local
 duckdb — so it honours the data-workflows big-data boundary. All set arithmetic
@@ -80,7 +80,7 @@ def q(name: str) -> str:
 def resolve_parquet(source: str, asset: str | None) -> str:
     """Return an s3:// path for the parquet to audit, from a parquet URL or a STAC
     collection URL (+ --asset)."""
-    if source.endswith("stac-collection.json") or "/stac" in source:
+    if source.endswith(".json") or "/stac" in source:
         doc = json.load(urllib.request.urlopen(source, timeout=60)) if source.startswith("http") \
             else json.loads(Path(source).read_text())
         assets = doc.get("assets", {})

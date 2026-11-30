@@ -12,7 +12,7 @@ assets. This script reads them all, picks one style per (collection, asset, attr
 apps disagree, and writes for each collection:
 
   <out>/<collection dir>/styles/<variant>.json   complete MapLibre style v8 files
-  <out>/<collection dir>/stac-collection.json    the live collection with style assets,
+  <out>/<collection dir>/collection.json         the live collection with style assets,
                                                   `renders` and the render extension merged in
   <out>/report.md                                 every choice made, and every conflict
 
