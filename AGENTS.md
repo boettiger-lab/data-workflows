@@ -17,6 +17,7 @@ directly if it has no skill support.
 | `dataset-recipes` | starting an ingest that resembles a worked example |
 | `armada-pipeline` | `armadactl` will not authenticate, a k8s job hits the 200-completion cap, or you are choosing between the k8s and Armada pathways |
 | `pod-preemption` | indexed-job pods die and retry for no apparent reason, you are working out which indexes actually need re-running, you are choosing a priority class or sizing requests (NRP usage policy), or before submitting any job whose pods run over an hour |
+| `private-ingest` | the source or outputs live in a `private-*` bucket on the office store, or you are submitting to cirrus Armada (`armadactl -c cirrus`) |
 | `duckdb-geo` | the `mcp__duckdb-geo__*` tools fail to connect |
 
 Everything below is always in force, skill or no skill.
