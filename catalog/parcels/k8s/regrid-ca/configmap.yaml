@@ -149,7 +149,7 @@ data:
       labels:
         k8s-app: regrid-ca-hex
     spec:
-      completions: 200
+      completions: 13000
       parallelism: 50
       completionMode: Indexed
       backoffLimitPerIndex: 2
@@ -202,7 +202,7 @@ data:
             - -c
             - |-
               set -e
-              cng-datasets vector --input s3://private-parcels-data/regrid-ca.parquet --output s3://private-parcels-data/regrid-ca/chunks --chunk-id ${JOB_COMPLETION_INDEX} --chunk-size 64342 --intermediate-chunk-size 10 --resolution 11 --parent-resolutions 10,9,8,0 --plan s3://private-parcels-data/regrid-ca/_hex_plan.parquet --polyfill overlap
+              cng-datasets vector --input s3://private-parcels-data/regrid-ca.parquet --output s3://private-parcels-data/regrid-ca/chunks --chunk-id ${JOB_COMPLETION_INDEX} --chunk-size 1000 --intermediate-chunk-size 10 --resolution 11 --parent-resolutions 10,9,8,0 --plan s3://private-parcels-data/regrid-ca/_hex_plan.parquet --polyfill overlap
             resources:
               requests:
                 cpu: '4'
@@ -261,7 +261,7 @@ data:
             - -c
             - |-
               set -e
-              cng-datasets vector-plan --input s3://private-parcels-data/regrid-ca.parquet --output s3://private-parcels-data/regrid-ca/_hex_plan.parquet --resolution 11 --cells-per-chunk 5000000 --max-chunks 200
+              cng-datasets vector-plan --input s3://private-parcels-data/regrid-ca.parquet --output s3://private-parcels-data/regrid-ca/_hex_plan.parquet --resolution 11 --cells-per-chunk 5000000 --max-chunks 13000
             terminationMessagePolicy: File
             resources:
               requests:
