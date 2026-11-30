@@ -1,4 +1,5 @@
 # HAND-ROLLED: the generator does not write STAC. Metadata for #1077: describes the overlap
+# PORTOLAN-OLD-NAME: one-off edit, published 2026-11-28/29 before the collection.json flip (#1100); re-point at collection.json before any re-run
 # hex (every project, cover_frac) on the LIVE collection via set_overlap_stac.py.
 # Run only AFTER plan -> hex -> repartition in this directory.
 #   kubectl create configmap wcb-stac-1077-script -n geo-workflows \
