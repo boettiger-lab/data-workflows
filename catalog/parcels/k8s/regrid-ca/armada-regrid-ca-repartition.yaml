@@ -1,0 +1,66 @@
+# DEVIATION from generated output (#1104): private office store on cirrus Armada.
+#   - AWS_HTTPS 'true': s3.carlboettiger.info is https-only; profiles have no https key
+#   - nodeSelector kubernetes.io/arch=amd64: image not verified on the arm64 GB10s; cirrus
+#     Armada tracks only arch/hostname/gpu labels, so gpu-avoid affinity is off (--node-affinity none)
+#   - setup-bucket step removed: it sets public-read + CORS, never on a private bucket
+queue: cboettig
+jobSetId: regrid-ca-repartition
+jobs:
+- namespace: armada-jobs
+  priorityClassName: armada-default
+  podSpec:
+    restartPolicy: Never
+    nodeSelector:
+      kubernetes.io/arch: amd64
+    containers:
+    - name: repartition-task
+      image: ghcr.io/boettiger-lab/datasets:latest
+      imagePullPolicy: Always
+      env:
+      - name: AWS_ACCESS_KEY_ID
+        valueFrom:
+          secretKeyRef:
+            name: private-parcels-rw
+            key: AWS_ACCESS_KEY_ID
+      - name: AWS_SECRET_ACCESS_KEY
+        valueFrom:
+          secretKeyRef:
+            name: private-parcels-rw
+            key: AWS_SECRET_ACCESS_KEY
+      - name: AWS_S3_ENDPOINT
+        value: s3.carlboettiger.info
+      - name: AWS_PUBLIC_ENDPOINT
+        value: s3.carlboettiger.info
+      - name: AWS_HTTPS
+        value: 'true'
+      - name: AWS_VIRTUAL_HOSTING
+        value: 'FALSE'
+      - name: TMPDIR
+        value: /tmp
+      - name: BUCKET
+        value: private-parcels-data
+      - name: CNG_POD_CPU
+        value: '4'
+      volumeMounts:
+      - name: rclone-config
+        mountPath: /root/.config/rclone
+        readOnly: true
+      command:
+      - bash
+      - -c
+      - |
+        set -e
+        cng-datasets repartition --chunks-dir s3://private-parcels-data/regrid-ca/chunks --output-dir s3://private-parcels-data/regrid-ca/hex --source-parquet s3://private-parcels-data/regrid-ca.parquet --cleanup --memory-limit 27GiB
+      resources:
+        requests:
+          cpu: '4'
+          memory: 32Gi
+          ephemeral-storage: 50Gi
+        limits:
+          cpu: '4'
+          memory: 32Gi
+          ephemeral-storage: 50Gi
+    volumes:
+    - name: rclone-config
+      secret:
+        secretName: rclone-config-private-parcels-rw

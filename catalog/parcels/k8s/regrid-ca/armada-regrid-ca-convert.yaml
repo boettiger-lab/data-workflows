@@ -1,0 +1,70 @@
+# DEVIATION from generated output (#1104): private office store on cirrus Armada.
+#   - AWS_HTTPS 'true': s3.carlboettiger.info is https-only; profiles have no https key
+#   - nodeSelector kubernetes.io/arch=amd64: image not verified on the arm64 GB10s; cirrus
+#     Armada tracks only arch/hostname/gpu labels, so gpu-avoid affinity is off (--node-affinity none)
+#   - setup-bucket step removed: it sets public-read + CORS, never on a private bucket
+#   - convert ephemeral-storage 80Gi: the 18.9 GiB FileGDB is localized with rclone before converting
+queue: cboettig
+jobSetId: regrid-ca-convert
+jobs:
+- namespace: armada-jobs
+  priorityClassName: armada-default
+  podSpec:
+    restartPolicy: Never
+    nodeSelector:
+      kubernetes.io/arch: amd64
+    containers:
+    - name: convert-task
+      image: ghcr.io/boettiger-lab/datasets:latest
+      imagePullPolicy: Always
+      env:
+      - name: AWS_ACCESS_KEY_ID
+        valueFrom:
+          secretKeyRef:
+            name: private-parcels-rw
+            key: AWS_ACCESS_KEY_ID
+      - name: AWS_SECRET_ACCESS_KEY
+        valueFrom:
+          secretKeyRef:
+            name: private-parcels-rw
+            key: AWS_SECRET_ACCESS_KEY
+      - name: AWS_S3_ENDPOINT
+        value: s3.carlboettiger.info
+      - name: AWS_PUBLIC_ENDPOINT
+        value: s3.carlboettiger.info
+      - name: AWS_HTTPS
+        value: 'true'
+      - name: AWS_VIRTUAL_HOSTING
+        value: 'FALSE'
+      - name: BUCKET
+        value: private-parcels-data
+      - name: DUCKDB_MEMORY_LIMIT
+        value: 27GiB
+      volumeMounts:
+      - name: rclone-config
+        mountPath: /root/.config/rclone
+        readOnly: true
+      command:
+      - bash
+      - -c
+      - |
+        set -e
+        cng-convert-to-parquet \
+          s3://private-parcels-ca/ReGRID_Nov2026.gdb \
+          s3://private-parcels-data/regrid-ca.parquet \
+          --row-group-size 10000 \
+          --layer CA_Parcels \
+          --expect-features 12868224
+      resources:
+        requests:
+          cpu: '4'
+          memory: 32Gi
+          ephemeral-storage: 80Gi
+        limits:
+          cpu: '4'
+          memory: 32Gi
+          ephemeral-storage: 80Gi
+    volumes:
+    - name: rclone-config
+      secret:
+        secretName: rclone-config-private-parcels-rw
