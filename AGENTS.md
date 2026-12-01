@@ -366,7 +366,11 @@ have that much free. **Size `--hex-memory` from a probe of a few chunks** (skill
 `hex-tuning`), not by copying 16–32Gi from a k8s recipe. Submit a job file of thousands of
 pods in batches: one multi-MB submit is too large for the API.
 With `--backend armada` (or `auto`) the CLI emits `armada-<name>-<step>.yaml` for every step
-alongside the k8s manifests, and you submit them in order by hand.
+alongside the k8s manifests. **Run them with `scripts/armada-run.py <recipe-dir> -c <context>`**:
+it submits each step in dependency order, waits on Armada's job-set state (not on pods, which
+Armada deletes minutes after they finish), submits thousand-job files in batches, resubmits
+failed jobs (`--retries`, default 2) and stops on what still fails. `--dry-run` prints the plan,
+and `--from <step>` resumes. Don't hand-submit step by step or write your own batch loop (#1104).
 
 ⛔ **Load skill `armada-pipeline` before your first `armadactl` command, not after it hangs** —
 auth is a device-code flow, not the documented PKCE one, and the code expires in 60 seconds. It
@@ -625,8 +629,8 @@ open gaps that legitimately force a hand edit today:
 | PMTiles `TIPPECANOE_MAX_THREADS` aborts on ≥256-CPU nodes | datasets#273 |
 
 No longer gaps — use the flag, not a hand edit: `--convert-memory` (#275), `--namespace` (#190), `--h0-cells`/`--h0-subset`
-(#191, #213), `--hex-retries`/`--max-failed-indexes` and default priority (#201). Armada steps are
-still submitted in order by hand; that is the design (#39 closed), not a deviation.
+(#191, #213), `--hex-retries`/`--max-failed-indexes` and default priority (#201). cng-datasets emits no
+Armada orchestrator, by design (#39 closed); `scripts/armada-run.py` runs the steps in order.
 
 **The gate.** CI runs `scripts/check-generated-manifests.py --base origin/main` over the recipes your
 PR touches. It ratchets rather than blocking on history: the ~33 pre-existing undeclared recipes are
