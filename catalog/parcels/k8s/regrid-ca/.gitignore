@@ -1,0 +1,2 @@
+# 21 MB expansion of 13,000 near-identical pod specs; regenerate from the banner in configmap.yaml + patch-private.py
+armada-regrid-ca-hex.yaml

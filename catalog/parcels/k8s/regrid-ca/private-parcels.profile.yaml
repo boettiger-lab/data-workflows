@@ -1,0 +1,49 @@
+# HAND-ROLLED: a cluster profile is input to the generator (--profile), which never emits one (#985).
+# Cluster profile: cirrus Armada + private office store (RustFS, s3.carlboettiger.info) (#1104).
+#
+# Regrid California parcels are licensed to the lab and must never reach NRP or a public
+# bucket. Source: s3://private-parcels-ca/ (read only). Outputs: s3://private-parcels-data/.
+#
+# PREREQUISITE SECRETS in armada-jobs, minted by Carl by hand with `rc`, NOT in git:
+#   private-parcels-rw                (AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY)
+#   rclone-config-private-parcels-rw  (rclone.conf with remote [nrp] -> https://s3.carlboettiger.info)
+# Key: service account under the user `parcels-publish`, policy = read private-parcels-ca,
+# read/write/delete objects in private-parcels-data, nothing else; expiring.
+#
+# ⚠️ armada-jobs is shared by every cirrus Armada queue, and any pod there can mount any
+# secret in it by name. Keep the secrets there only for the duration of the run, then:
+#   rc admin service-account rm <admin-alias> <access-key>
+#   rc admin user remove <admin-alias> parcels-publish
+#   kubectl -n armada-jobs delete secret private-parcels-rw rclone-config-private-parcels-rw
+#
+# DIVERGENCES from the NRP recipe:
+#   - office store is https-only (AWS_HTTPS true), path-style
+#   - NO setup-bucket step (it sets public-read + CORS — never on a private bucket)
+#   - cirrus Armada has no `opportunistic` class: armada-default / armada-preemptible / armada-resilient
+# RUN ORDER (armadactl -c cirrus submit <file>; wait for each to succeed):
+#   armada-regrid-ca-convert.yaml
+#   armada-regrid-ca-plan.yaml
+#   armada-regrid-ca-hex.yaml  +  armada-regrid-ca-pmtiles-parts.yaml + -pmtiles-overview.yaml
+#   armada-regrid-ca-repartition.yaml (after hex)  +  armada-regrid-ca-pmtiles-merge.yaml (after parts+overview)
+#   armada-regrid-ca-checksums.yaml
+# Never submit a setup-bucket step against this bucket.
+#
+# FULL GENERATION COMMAND (the configmap banner drops most of these flags). Run it as an Armada
+# job (cirrus has no local GDAL), then `python3 patch-private.py`:
+#   cng-datasets workflow --profile catalog/parcels/k8s/regrid-ca/private-parcels.profile.yaml \
+#     --dataset regrid-ca --bucket private-parcels-data \
+#     --source-url s3://private-parcels-ca/ReGRID_Nov2026.gdb --layer CA_Parcels \
+#     --expect-features 12868224 --h3-resolution 11 --parent-resolutions 10,9,8,0 --polyfill overlap \
+#     --row-group-size 10000 --convert-memory 32Gi --hex-memory 16Gi --pmtiles-chunks 8 \
+#     --max-completions 13000 --backend armada --namespace armada-jobs --armada-queue cboettig \
+#     --priority-class '' --node-affinity none --output-dir catalog/parcels/k8s/regrid-ca
+# The hex file comes from the same command with --hex-memory 2Gi (measured probe; see its header).
+# Submit hex in batches of 200 (one 21 MB submit is too large for the API), indexes < the plan's
+# chunk count (12,869) only: higher indexes start a pod and exit with nothing to do.
+name: private-parcels-cirrus
+s3_endpoint: s3.carlboettiger.info
+s3_public_endpoint: s3.carlboettiger.info
+s3_secret_name: private-parcels-rw
+rclone_secret_name: rclone-config-private-parcels-rw
+rclone_remote: nrp
+namespace: armada-jobs
