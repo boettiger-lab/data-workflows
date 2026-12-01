@@ -38,8 +38,8 @@
 #     --max-completions 13000 --backend armada --namespace armada-jobs --armada-queue cboettig \
 #     --priority-class '' --node-affinity none --output-dir catalog/parcels/k8s/regrid-ca
 # The hex file comes from the same command with --hex-memory 2Gi (measured probe; see its header).
-# Submit hex in batches of 200 (one 21 MB submit is too large for the API), indexes < the plan's
-# chunk count (12,869) only: higher indexes start a pod and exit with nothing to do.
+# Run the recipe with scripts/armada-run.py, which batches the submits (one 21 MB submit is too
+# large for the API) and resubmits failures.
 name: private-parcels-cirrus
 s3_endpoint: s3.carlboettiger.info
 s3_public_endpoint: s3.carlboettiger.info

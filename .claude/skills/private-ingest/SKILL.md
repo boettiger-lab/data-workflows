@@ -35,8 +35,9 @@ log (`tar czf - catalog | base64 -w0`, then decode it locally). Listing the buck
 - Armada matches only `kubernetes.io/arch`, `kubernetes.io/hostname` and
   `nvidia.com/gpu.product`. Every cirrus node carries `pci-10de.present`, so the NRP
   `gpu-avoid` affinity makes a pod wait forever: pass `--node-affinity none`.
-- The nimbus nodes are arm64 GB10s. Pin `kubernetes.io/arch: amd64` (cirrus, thelio) unless the
-  image is known to be multi-arch.
+- The nimbus nodes are arm64 GB10s, tainted `dedicated` and usually serving vLLM, so they add no
+  capacity. The `datasets` image has an arm64 build since datasets#374, but no pipeline step has
+  run on one yet: pin `kubernetes.io/arch: amd64` (cirrus, thelio).
 - Minimum request is 1 CPU / 1Gi.
 - **Pod slots, not CPU, cap tiny pods.** Armada counts CPU and memory but not kubelet pod
   slots. At the default `max-pods=110` (cirrus runs ~70 pods of its own) it pinned more 1-CPU pods
@@ -120,3 +121,9 @@ Revoke in the same session the run finishes: `rc admin service-account rm <admin
 `rc admin user remove <admin> <name>-publish`, delete both secrets from `armada-jobs`, then re-run
 the listing job and confirm the key is refused. The outputs stay in the private bucket. Private
 data gets no STAC entry in any public catalog.
+
+An app that serves the outputs gets a separate, standing **read-only** key on the output bucket
+alone (`GetBucketLocation`, `ListBucket`, `GetObject`), under its own parent user, with its
+secret in the namespace of the server that reads it, never `armada-jobs`. The app reads only
+from `s3.carlboettiger.info`, never a copy on NRP. Serving queries from beside the store (on
+cirrus) keeps the large scans off the office uplink; that deployment lives in the k8s repo.

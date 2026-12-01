@@ -9,7 +9,8 @@ d = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.abspath(__file
 HDR = (
     "# DEVIATION from generated output (#1104), applied by patch-private.py:\n"
     "#   - AWS_HTTPS 'true': s3.carlboettiger.info is https-only; profiles have no https key\n"
-    "#   - nodeSelector kubernetes.io/arch=amd64: the image is amd64-only (boettiger-lab/datasets#374)\n"
+    "#   - nodeSelector kubernetes.io/arch=amd64: arm64 image (datasets#374) not yet run on a GB10,\n"
+    "#     and the GB10s are tainted and serving vLLM\n"
     "#   - setup-bucket removed: it sets public-read + CORS, never on a private bucket\n"
     "#   - RCLONE_S3_NO_CHECK_BUCKET=true: rclone's pre-upload CreateBucket is denied to a scoped key\n"
     "#     (no bucket-create right by design), which failed every upload (datasets#373)\n"
