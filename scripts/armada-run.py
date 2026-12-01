@@ -3,7 +3,7 @@
 wait on Armada's own job-set state, resubmit failed jobs, and stop on what is still failing.
 
     scripts/armada-run.py catalog/<dataset>/k8s/<name> -c cirrus            # whole recipe
-    scripts/armada-run.py <recipe-dir> -c cirrus --from hex                 # resume at a step
+    scripts/armada-run.py <recipe-dir> -c cirrus --from hex                 # a step + its dependants
     scripts/armada-run.py <recipe-dir> -c cirrus --only checksums           # one step
     scripts/armada-run.py <recipe-dir> --dry-run                            # print the plan
 
@@ -116,18 +116,20 @@ def submit(ctx, doc, jobs, jobset, batch, tmpdir):
     return out
 
 
-def watch(ctx, queue, jobset):
-    """Block until the job set is inactive; return (counts dict, failed job ids, tail text)."""
+def watch(ctx, queue, jobset, expected):
+    """Block until all `expected` jobs in the set have ended; return (counts, failed ids, tail).
+    Requiring every job to be accounted for guards against an early exit when the event
+    stream has not yet caught up with the submit (nothing active is not the same as done)."""
     while True:
         r = armadactl(ctx, "watch", queue, jobset, "--exit-if-inactive")
         text = r.stdout + r.stderr
         sums = SUMMARY.findall(text)
         if r.returncode == 0 and sums:
             q, l, p, run, ok, bad, cancel = map(int, sums[-1])
-            if q + l + p + run == 0:
+            if q + l + p + run == 0 and ok + bad + cancel >= expected:
                 return ({"succeeded": ok, "failed": bad, "cancelled": cancel},
                         set(FAILED_ID.findall(text)), error_tail(text))
-        time.sleep(15)  # watch dropped (API restart, token refresh): reattach
+        time.sleep(15)  # watch dropped, or events still arriving: reattach
 
 
 def run_step(step, path, a, run_id, fh, tmpdir):
@@ -138,7 +140,7 @@ def run_step(step, path, a, run_id, fh, tmpdir):
         jobset = f"{base}-{run_id}" + (f"-r{attempt}" if attempt else "")
         log(f"[{step}] submitting {len(pending)} job(s) as {jobset}", fh)
         submitted = submit(a.context, doc, pending, jobset, a.batch, tmpdir)
-        counts, failed_ids, tail = watch(a.context, queue, jobset)
+        counts, failed_ids, tail = watch(a.context, queue, jobset, len(submitted))
         log(f"[{step}] {jobset}: {counts}", fh)
         if counts["cancelled"]:
             log(f"[{step}] {counts['cancelled']} job(s) cancelled; not retrying a cancellation", fh)
@@ -162,7 +164,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("recipe")
     ap.add_argument("-c", "--context", help="armadactl context (e.g. cirrus); default: current")
-    ap.add_argument("--from", dest="start", help="skip steps before this one")
+    ap.add_argument("--from", dest="start", help="run this step and the steps that depend on it")
     ap.add_argument("--only", action="append", help="run only these steps (repeatable)")
     ap.add_argument("--batch", type=int, default=500, help="jobs per submit call (default 500)")
     ap.add_argument("--retries", type=int, default=2, help="resubmit failed jobs this many times (default 2)")
@@ -172,17 +174,23 @@ def main():
     a = ap.parse_args()
 
     steps = discover(a.recipe)
+    if "repartition" in steps and "hex" not in steps:  # a big hex file is often .gitignored
+        sys.exit(f"armada-run: {a.recipe} has repartition but no armada-*-hex.yaml; regenerate it first")
     order = [s for s, _ in DAG if s in steps]
+    after = {s: effective_deps(s, set(steps)) for s in steps}
     if a.only:
         order = [s for s in order if s in a.only]
     elif a.start:
         if a.start not in order:
             sys.exit(f"armada-run: --from {a.start}: not in recipe ({', '.join(order)})")
-        order = order[order.index(a.start):]
-    after = {s: effective_deps(s, set(steps)) for s in steps}
+        keep = {a.start}
+        for s in order:  # DAG order is topological, so one pass collects every descendant
+            if after[s] & keep:
+                keep.add(s)
+        order = [s for s in order if s in keep]
     done = set(steps) - set(order)  # steps skipped by --from/--only count as finished
 
-    run_id = dt.datetime.now().strftime("%m%d%H%M")
+    run_id = dt.datetime.now().strftime("%m%d%H%M%S")
     for s in order:
         jobs = len(yaml.safe_load(open(steps[s]))["jobs"])
         print(f"  {s:18s} {jobs:6d} job(s)  after: {', '.join(d for d in after[s] if d in order) or '-'}  ({os.path.basename(steps[s])})")

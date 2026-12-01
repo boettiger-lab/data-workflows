@@ -35,8 +35,8 @@ log (`tar czf - catalog | base64 -w0`, then decode it locally). Listing the buck
 - Armada matches only `kubernetes.io/arch`, `kubernetes.io/hostname` and
   `nvidia.com/gpu.product`. Every cirrus node carries `pci-10de.present`, so the NRP
   `gpu-avoid` affinity makes a pod wait forever: pass `--node-affinity none`.
-- The nimbus nodes are arm64 GB10s. Pin `kubernetes.io/arch: amd64` (cirrus, thelio) unless the
-  image is known to be multi-arch.
+- The nimbus nodes are arm64 GB10s. `ghcr.io/boettiger-lab/datasets` is multi-arch
+  (datasets#374), so no arch pin is needed for it. Any other image: check its manifest first.
 - Minimum request is 1 CPU / 1Gi.
 - **Pod slots, not CPU, cap tiny pods.** Armada counts CPU and memory but not kubelet pod
   slots. At the default `max-pods=110` (cirrus runs ~70 pods of its own) it pinned more 1-CPU pods
@@ -107,7 +107,6 @@ declare each one with a `# DEVIATION` header:
   the office store is https-only.
 - **Delete setup-bucket** (both backends) and the k8s `workflow.yaml`, which runs it.
   setup-bucket sets public-read + CORS. Keep `configmap.yaml`: it carries the generator banner.
-- **nodeSelector amd64** in every podSpec.
 - **`RCLONE_S3_NO_CHECK_BUCKET=true`** in every pod: rclone tries CreateBucket before uploading,
   a scoped key cannot, and every upload fails `AccessDenied` (NRP keys reach every bucket, so
   NRP never hits it).
