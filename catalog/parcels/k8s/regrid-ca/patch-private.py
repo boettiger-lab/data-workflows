@@ -5,6 +5,8 @@
 # Each edit is a tool gap (boettiger-lab/datasets#373); remove it when cng-datasets grows the option.
 import glob, os, re, sys
 
+import yaml
+
 d = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.abspath(__file__))
 HDR = (
     "# DEVIATION from generated output (#1104), applied by patch-private.py:\n"
@@ -13,6 +15,13 @@ HDR = (
     "#   - RCLONE_S3_NO_CHECK_BUCKET=true: rclone's pre-upload CreateBucket is denied to a scoped key\n"
     "#     (no bucket-create right by design), which failed every upload (datasets#373)\n"
 )
+# PMTiles (#1104 scope): z13-16, every parcel at every zoom, and only the tpl-internal /ca/
+# tooltip fields (minus city/county) plus _cng_fid, which the merge counts. The generator cannot
+# set any of this (datasets#383): max zoom is fixed at h3 res + 3, and parts always drop features.
+TILE_FIELDS = ("_cng_fid,parcelnumb,address,owner,owntype,usedesc,zoning_description,gisacre,"
+               "yearbuilt,landval,improvval,saledate,saleprice")
+MIN_ZOOM, MAX_ZOOM = 13, 16
+EXPECT_FEATURES = 12868224  # convert's --expect-features; the source's feature count
 CONVERT_EPH = "150Gi"  # 18.9 GiB GDB + its GPKG copy, then GPKG + DuckDB sort spill
 
 # boettiger-lab/datasets#375: convert fails on a FileGDB whose geometry column is not `geom`
@@ -32,7 +41,10 @@ CONVERT_NEW = """        # DEVIATION (boettiger-lab/datasets#375): the GDB's geo
           /tmp/src/regrid-ca.gpkg \\
 """
 
+# armada-regrid-ca-pmtiles-overview.yaml: tiles start at z13, so there is no overview to build
+# (datasets#383); armada-run.py skips the absent step and the merge no longer waits for it.
 for f in ("workflow.yaml", "workflow-rbac.yaml", "armada-regrid-ca-setup-bucket.yaml",
+          "armada-regrid-ca-pmtiles-overview.yaml",
           *glob.glob(os.path.join(d, "regrid-ca-*.yaml"))):
     p = f if os.path.isabs(f) else os.path.join(d, f)
     if os.path.exists(p):
@@ -60,17 +72,52 @@ for p in sorted(glob.glob(os.path.join(d, "armada-*.yaml"))):
                 "#     sizes plan/PMTiles pods, so those come from the --hex-memory 16Gi generation\n")
         t = t.replace("          cpu: '4'\n          memory: 2Gi\n", "          cpu: '1'\n          memory: 2Gi\n")
         t = t.replace("imagePullPolicy: Always", "imagePullPolicy: IfNotPresent")
-    if p.endswith("-pmtiles-overview.yaml"):
-        # The z0-6 overview with all ~185 attributes ran 108 min to ~14%: every low-zoom tile
-        # overflowed 500 KB and tippecanoe kept retrying. A parcel is far below a pixel at z0-6
-        # (~2.4 km/px at z6), so attributes there are unusable; z7-14 parts keep them all (#1104).
-        hdr += "#   - overview carries geometry only (ogr2ogr -select _cng_fid, tippecanoe -X): see #1104\n"
-        if "-select _cng_fid" not in t:
-            t = t.replace("ogr2ogr -wrapdateline -datelineoffset 15 -f GeoJSONSeq /vsistdout/ /tmp/overview.parquet",
-                          "ogr2ogr -wrapdateline -datelineoffset 15 -f GeoJSONSeq -select _cng_fid /vsistdout/ /tmp/overview.parquet")
-            t = t.replace("tippecanoe -o /tmp/overview.pmtiles -l $DATASET -r1",
-                          "tippecanoe -o /tmp/overview.pmtiles -l $DATASET -X -r1")
-        assert "-select _cng_fid" in t and "-X -r1" in t, "overview command changed shape"
+    if p.endswith("-pmtiles-parts.yaml"):
+        # The generated parts drop the densest features whenever a tile passes 500 KB or 200,000
+        # features, at max zoom too: with ~185 attributes, dense z14 tiles lost parcels (#1104).
+        hdr += (f"#   - parts: z{MIN_ZOOM}-{MAX_ZOOM}, no feature dropping, tooltip fields only (datasets#383, #1104)\n")
+        t = t.replace("ogr2ogr -wrapdateline -datelineoffset 15 -f GeoJSONSeq /tmp/$PART.geojsonl",
+                      f"ogr2ogr -wrapdateline -datelineoffset 15 -f GeoJSONSeq -select {TILE_FIELDS} /tmp/$PART.geojsonl")
+        t = t.replace("        # -r1 and the drop flags match the single-pod job (#319). -Z: the parts build\n"
+                      "        # only the high zooms; the overview pod builds the rest (#83).\n",
+                      "        # Lossless: -r1 and no size or feature limit, so no tile drops a parcel; tiny\n"
+                      "        # parcels are kept as drawn, not merged into dust (#1104).\n")
+        t = re.sub(r"tippecanoe -o /tmp/\$PART\.pmtiles -l \$DATASET -r1 .*? /tmp/\$PART\.geojsonl",
+                   f"tippecanoe -o /tmp/$PART.pmtiles -l $DATASET -r1 --no-feature-limit --no-tile-size-limit "
+                   f"--no-tiny-polygon-reduction --force -Z {MIN_ZOOM} -z {MAX_ZOOM} /tmp/$PART.geojsonl", t)
+        n = t.count("--no-tile-size-limit")
+        assert n == t.count("- namespace: armada-jobs") and "-select _cng_fid" in t and "densest" not in t, \
+            "parts command changed shape; update patch-private.py"
+    if p.endswith("-pmtiles-merge.yaml"):
+        hdr += ("#   - merge: no overview; fails unless every parcel is in the z13 and z16 tiles (#1104)\n")
+        doc = yaml.safe_load(t)
+        cmd = doc["jobs"][0]["podSpec"]["containers"][0]["command"]
+        c = cmd[2]
+        if "EXPECT=" not in c:
+            for a, b in (
+                ("# Every index must have left its tiles or an .empty marker, and the overview\n# must be there;",
+                 "# Every index must have left its tiles or an .empty marker;"),
+                ('if [ ! -f /tmp/parts/overview.pmtiles ]; then echo "✗ missing overview"; MISSING=$((MISSING + 1)); fi\n', ""),
+                ("of 9 PMTiles inputs missing", "of 8 PMTiles parts missing"),
+                ("/tmp/parts/overview.pmtiles $PARTS", "$PARTS"),
+                ("cng-datasets pmtiles-check /tmp/$DATASET.pmtiles\n",
+                 "cng-datasets pmtiles-check /tmp/$DATASET.pmtiles\n"
+                 "# Every parcel must be in the tiles at the min and max zoom, or the map has holes\n"
+                 "# (#1104). Count distinct _cng_fid; a parcel crossing tiles appears more than once.\n"
+                 f"EXPECT={EXPECT_FEATURES}\n"
+                 f"for Z in {MIN_ZOOM} {MAX_ZOOM}; do\n"
+                 "  N=$(tippecanoe-decode -Z $Z -z $Z /tmp/$DATASET.pmtiles | grep -o '\"_cng_fid\": *[0-9]*' \\\n"
+                 "    | sort -u -S 4G -T /tmp | wc -l)\n"
+                 '  echo "z$Z: $N distinct parcels in the tiles, $EXPECT in the source"\n'
+                 '  if [ "$N" -ne "$EXPECT" ]; then echo "✗ z$Z tiles differ from the source by $((EXPECT - N)) parcels; not publishing."; exit 1; fi\n'
+                 "done\n"),
+            ):
+                assert a in c, f"merge command changed shape at {a[:40]!r}; update patch-private.py"
+                c = c.replace(a, b)
+            cmd[2] = c
+        yaml.add_representer(str, lambda d, v: d.represent_scalar(
+            "tag:yaml.org,2002:str", v, style="|" if "\n" in v else None))
+        t = yaml.dump(doc, sort_keys=False, width=1000, allow_unicode=True)
     if p.endswith("-convert.yaml"):
         hdr += (f"#   - convert ephemeral-storage {CONVERT_EPH}: the source is localized before converting\n"
                 "#   - convert goes via a local GPKG with geometry column geom (datasets#375)\n")
