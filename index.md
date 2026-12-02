@@ -15,7 +15,7 @@ An AI-driven pipeline that converts the formats science actually ships in — ge
 
 The core conversion logic lives in our Python package, [**`cng-datasets`**](https://github.com/boettiger-lab/datasets); the heavy compute autoscales on **Kubernetes**. You describe the dataset; the pipeline produces the cloud-native artifacts and the catalog entry.
 
-[**See how it works →**](how-it-works.md) &nbsp;·&nbsp; [Quickstart](quickstart.md) &nbsp;·&nbsp; [GitHub](https://github.com/boettiger-lab/data-workflows)
+[**See how it works →**](how-it-works.md) &nbsp;·&nbsp; [Quickstart](quickstart.md) &nbsp;·&nbsp; [GitHub](https://github.com/SchmidtDSE/geo-workflows)
 
 +++
 

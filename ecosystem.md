@@ -3,22 +3,22 @@ title: The ecosystem
 subtitle: Teaching agents to drive data at scale
 ---
 
-`data-workflows` is one of three open-source components that together let
+`geo-workflows` is one of three open-source components that together let
 researchers and their AI agents work with terabyte-scale data through the tools they
 already use. Each is independently useful; together they form an **AI-native bridge**
 to the mature cloud-native stack the sciences are converging on.
 
 ::::{grid} 1 1 3 3
 
-:::{card} data-workflows
-:link: https://github.com/boettiger-lab/data-workflows
+:::{card} geo-workflows
+:link: https://github.com/SchmidtDSE/geo-workflows
 **Prepares the data.** The pipeline on this site — transforms legacy and proprietary
 sources into AI-ready Parquet/Zarr with rich STAC metadata, run locally, on private
 clouds, or on public object stores.
 :::
 
-:::{card} mcp-data-server
-:link: https://boettiger-lab.github.io/mcp-data-server/
+:::{card} geo-query
+:link: https://schmidtdse.github.io/geo-query/
 **Connects the agents.** An open [Model Context Protocol](https://modelcontextprotocol.io)
 server that points coding agents at a collection's STAC metadata and exposes
 cloud-native engines (DuckDB, hardware-accelerated Polars) — so the model uses them

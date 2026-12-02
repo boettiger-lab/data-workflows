@@ -60,5 +60,5 @@ metadata.
 :::{seealso} Full documentation
 The complete operator's guide — parameter tuning, memory and chunking, multi-layer
 and raster sources, troubleshooting — lives in the repository's
-[`AGENTS.md`](https://github.com/boettiger-lab/data-workflows/blob/main/AGENTS.md).
+[`AGENTS.md`](https://github.com/SchmidtDSE/geo-workflows/blob/main/AGENTS.md).
 :::

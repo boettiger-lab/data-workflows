@@ -22,8 +22,8 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  # Served at https://boettiger-lab.github.io/data-workflows/
-  BASE_URL: /data-workflows
+  # Served at https://schmidtdse.github.io/geo-workflows/
+  BASE_URL: /geo-workflows
 
 jobs:
   build:

@@ -9,8 +9,6 @@ d = sys.argv[1] if len(sys.argv) > 1 else os.path.dirname(os.path.abspath(__file
 HDR = (
     "# DEVIATION from generated output (#1104), applied by patch-private.py:\n"
     "#   - AWS_HTTPS 'true': s3.carlboettiger.info is https-only; profiles have no https key\n"
-    "#   - nodeSelector kubernetes.io/arch=amd64: arm64 image (datasets#374) not yet run on a GB10,\n"
-    "#     and the GB10s are tainted and serving vLLM\n"
     "#   - setup-bucket removed: it sets public-read + CORS, never on a private bucket\n"
     "#   - RCLONE_S3_NO_CHECK_BUCKET=true: rclone's pre-upload CreateBucket is denied to a scoped key\n"
     "#     (no bucket-create right by design), which failed every upload (datasets#373)\n"
@@ -49,9 +47,9 @@ for p in sorted(glob.glob(os.path.join(d, "armada-*.yaml"))):
     t = t.replace("- name: AWS_HTTPS\n        value: 'false'", "- name: AWS_HTTPS\n        value: 'true'")
     if "RCLONE_S3_NO_CHECK_BUCKET" not in t:
         t = t.replace("      - name: AWS_HTTPS\n", "      - name: RCLONE_S3_NO_CHECK_BUCKET\n        value: 'true'\n      - name: AWS_HTTPS\n")
-    if "nodeSelector:" not in t:
-        t = t.replace("  podSpec:\n    restartPolicy: Never\n",
-                      "  podSpec:\n    restartPolicy: Never\n    nodeSelector:\n      kubernetes.io/arch: amd64\n")
+    # The image is multi-arch since boettiger-lab/datasets#374, so pods may land on the arm64
+    # nimbus nodes; drop the amd64 pin older patched files carry.
+    t = t.replace("    nodeSelector:\n      kubernetes.io/arch: amd64\n", "")
     hdr = HDR
     if p.endswith("-hex.yaml"):
         # Measured (#1104 probe, 9 chunks incl. the 3 heaviest of 12,869): peak 0.55-1.01 GiB,

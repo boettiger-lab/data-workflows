@@ -1,7 +1,5 @@
 # DEVIATION from generated output (#1104), applied by patch-private.py:
 #   - AWS_HTTPS 'true': s3.carlboettiger.info is https-only; profiles have no https key
-#   - nodeSelector kubernetes.io/arch=amd64: arm64 image (datasets#374) not yet run on a GB10,
-#     and the GB10s are tainted and serving vLLM
 #   - setup-bucket removed: it sets public-read + CORS, never on a private bucket
 #   - RCLONE_S3_NO_CHECK_BUCKET=true: rclone's pre-upload CreateBucket is denied to a scoped key
 #     (no bucket-create right by design), which failed every upload (datasets#373)
@@ -12,8 +10,6 @@ jobs:
   priorityClassName: armada-default
   podSpec:
     restartPolicy: Never
-    nodeSelector:
-      kubernetes.io/arch: amd64
     containers:
     - name: pmtiles-part
       image: ghcr.io/boettiger-lab/datasets:latest
@@ -107,8 +103,6 @@ jobs:
   priorityClassName: armada-default
   podSpec:
     restartPolicy: Never
-    nodeSelector:
-      kubernetes.io/arch: amd64
     containers:
     - name: pmtiles-part
       image: ghcr.io/boettiger-lab/datasets:latest
@@ -202,8 +196,6 @@ jobs:
   priorityClassName: armada-default
   podSpec:
     restartPolicy: Never
-    nodeSelector:
-      kubernetes.io/arch: amd64
     containers:
     - name: pmtiles-part
       image: ghcr.io/boettiger-lab/datasets:latest
@@ -297,8 +289,6 @@ jobs:
   priorityClassName: armada-default
   podSpec:
     restartPolicy: Never
-    nodeSelector:
-      kubernetes.io/arch: amd64
     containers:
     - name: pmtiles-part
       image: ghcr.io/boettiger-lab/datasets:latest
@@ -392,8 +382,6 @@ jobs:
   priorityClassName: armada-default
   podSpec:
     restartPolicy: Never
-    nodeSelector:
-      kubernetes.io/arch: amd64
     containers:
     - name: pmtiles-part
       image: ghcr.io/boettiger-lab/datasets:latest
@@ -487,8 +475,6 @@ jobs:
   priorityClassName: armada-default
   podSpec:
     restartPolicy: Never
-    nodeSelector:
-      kubernetes.io/arch: amd64
     containers:
     - name: pmtiles-part
       image: ghcr.io/boettiger-lab/datasets:latest
@@ -582,8 +568,6 @@ jobs:
   priorityClassName: armada-default
   podSpec:
     restartPolicy: Never
-    nodeSelector:
-      kubernetes.io/arch: amd64
     containers:
     - name: pmtiles-part
       image: ghcr.io/boettiger-lab/datasets:latest
@@ -677,8 +661,6 @@ jobs:
   priorityClassName: armada-default
   podSpec:
     restartPolicy: Never
-    nodeSelector:
-      kubernetes.io/arch: amd64
     containers:
     - name: pmtiles-part
       image: ghcr.io/boettiger-lab/datasets:latest
