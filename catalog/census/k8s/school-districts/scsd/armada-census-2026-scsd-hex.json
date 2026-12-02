@@ -1,0 +1,9 @@
+{
+  "k8s_yaml": "census-2026-scsd-hex.yaml",
+  "plan_url": "s3://public-census/census-2026/scsd/_hex_plan.parquet",
+  "s3_public_endpoint": "s3-west.nrp-nautilus.io",
+  "queue": "geo-workflows",
+  "job_set_id": "census-2026-scsd-hex",
+  "priority_class": null,
+  "requeues_preempted": false
+}
