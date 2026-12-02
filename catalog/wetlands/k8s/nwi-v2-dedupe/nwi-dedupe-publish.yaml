@@ -1,0 +1,82 @@
+# HAND-ROLLED: moves the deduplicated NWI GeoParquet and hex (#1111) from the staging prefix
+# nwi-dedupe/ over the live files, which the generator has no step for. Run only after the
+# staged files are verified (duplicate check returns 0; counts below).
+#   1. keep the current live files under nwi-predupe/ (removed by hand after verify-stac passes)
+#   2. nwi-dedupe/nwi-v2.parquet -> nwi-v2.parquet; nwi-dedupe/hex/ -> nwi-v2/hex/
+#   3. sizes and checksums of the live outputs (cng-datasets checksums)
+#   4. STAC: nwi_dedupe_stac.py on the live wetlands/nwi collection.json, then the publish guard
+#   kubectl create configmap nwi-dedupe-publish-script -n geo-workflows \
+#     --from-file=nwi_dedupe_stac.py=catalog/wetlands/k8s/nwi-v2-dedupe/nwi_dedupe_stac.py \
+#     --dry-run=client -o yaml | kubectl apply -f -
+#   kubectl apply -n geo-workflows -f catalog/wetlands/k8s/nwi-v2-dedupe/nwi-dedupe-publish.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: nwi-dedupe-publish
+  namespace: geo-workflows
+  labels: {k8s-app: nwi-dedupe-publish}
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 604800
+  template:
+    metadata: {labels: {k8s-app: nwi-dedupe-publish}}
+    spec:
+      restartPolicy: Never
+      activeDeadlineSeconds: 10800
+      priorityClassName: opportunistic
+      containers:
+      - name: publish
+        image: ghcr.io/boettiger-lab/datasets:latest
+        imagePullPolicy: Always
+        env:
+        - name: AWS_ACCESS_KEY_ID
+          valueFrom: {secretKeyRef: {name: aws, key: AWS_ACCESS_KEY_ID}}
+        - name: AWS_SECRET_ACCESS_KEY
+          valueFrom: {secretKeyRef: {name: aws, key: AWS_SECRET_ACCESS_KEY}}
+        - {name: AWS_S3_ENDPOINT, value: rook-ceph-rgw-nautiluss3.rook}
+        - {name: AWS_HTTPS, value: 'false'}
+        - {name: AWS_VIRTUAL_HOSTING, value: 'FALSE'}
+        volumeMounts:
+        - {name: rclone-config, mountPath: /root/.config/rclone, readOnly: true}
+        - {name: script, mountPath: /script, readOnly: true}
+        command:
+        - bash
+        - -c
+        - |-
+          set -euo pipefail
+          R="--retries 10 --low-level-retries 20 --retries-sleep 20s"
+          B=nrp:public-wetlands
+          test "$(rclone lsf $B/nwi-dedupe/hex --dirs-only | wc -l)" -eq 10
+          read N D <<<"$(python3 - <<'PY'
+          import os, duckdb
+          c = duckdb.connect(); c.execute("LOAD httpfs")
+          c.execute("CREATE SECRET (TYPE S3, KEY_ID ?, SECRET ?, ENDPOINT ?, URL_STYLE 'path', USE_SSL false)",
+                    [os.environ["AWS_ACCESS_KEY_ID"], os.environ["AWS_SECRET_ACCESS_KEY"], os.environ["AWS_S3_ENDPOINT"]])
+          s = "s3://public-wetlands"
+          old = c.execute(f"SELECT count(*) FROM read_parquet('{s}/nwi-v2.parquet')").fetchone()[0]
+          n = c.execute(f"SELECT count(*) FROM read_parquet('{s}/nwi-dedupe/nwi-v2.parquet')").fetchone()[0]
+          d = c.execute(f"SELECT count(*) FROM read_parquet('{s}/nwi-dedupe/drop.parquet')").fetchone()[0]
+          assert n == old - d, (old, n, d)
+          print(n, d)
+          PY
+          )"
+          echo "features $N, dropped $D"
+          rclone copyto $B/nwi-v2.parquet $B/nwi-predupe/nwi-v2.parquet $R
+          rclone sync $B/nwi-v2/hex $B/nwi-predupe/hex $R
+          rclone copyto $B/nwi-dedupe/nwi-v2.parquet $B/nwi-v2.parquet $R
+          rclone sync $B/nwi-dedupe/hex $B/nwi-v2/hex $R
+          cng-datasets checksums s3://public-wetlands/nwi-v2.parquet s3://public-wetlands/nwi-v2/hex/ \
+            --output s3://public-wetlands/nwi-v2.checksums.json --workers 8
+          curl -fsSL https://raw.githubusercontent.com/SchmidtDSE/geo-workflows/main/scripts/stac-publish-guard.py -o /tmp/guard.py
+          rclone cat $B/nwi/collection.json > /tmp/live.json
+          cp /tmp/live.json /tmp/c.json
+          python3 /script/nwi_dedupe_stac.py /tmp/c.json "$N" "$D" "$(date -u +%F)"
+          python3 /tmp/guard.py /tmp/c.json /tmp/live.json
+          rclone copyto /tmp/c.json $B/nwi/collection.json $R
+          date -u +"published %Y-%m-%dT%H:%M:%SZ"
+        resources:
+          requests: {cpu: '8', memory: 16Gi, ephemeral-storage: 10Gi}
+          limits:   {cpu: '8', memory: 16Gi, ephemeral-storage: 10Gi}
+      volumes:
+      - {name: rclone-config, secret: {secretName: rclone-config}}
+      - {name: script, configMap: {name: nwi-dedupe-publish-script}}
