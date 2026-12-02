@@ -146,7 +146,6 @@ spec:
           # streaming copies: rclone buffers upload_concurrency x chunk_size (16 x 64Mi) and uses about a core
           requests: {cpu: '2', memory: 2Gi, ephemeral-storage: 2Gi}
           limits:   {cpu: '2', memory: 2Gi, ephemeral-storage: 2Gi}
-          limits:   {cpu: '16', memory: 48Gi, ephemeral-storage: 60Gi}
       volumes:
       - {name: rclone-config, secret: {secretName: rclone-config}}
       - {name: script, configMap: {name: nwi-dedupe-publish-script}}
