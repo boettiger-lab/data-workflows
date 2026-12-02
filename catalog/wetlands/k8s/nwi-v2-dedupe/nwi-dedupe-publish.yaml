@@ -52,7 +52,8 @@ spec:
           R="--retries 10 --low-level-retries 20 --retries-sleep 20s"
           B=nrp:public-wetlands
           test "$(rclone lsf $B/nwi-dedupe/hex --dirs-only | wc -l)" -eq 10
-          if ! rclone cat $B/nwi-dedupe/COUNTS > /tmp/counts 2>/dev/null; then
+          rclone cat $B/nwi-dedupe/COUNTS > /tmp/counts 2>/dev/null || :
+          if [ ! -s /tmp/counts ]; then  # rclone cat exits 0 on a missing object
             python3 - <<'PY' > /tmp/counts
           import os, duckdb
           c = duckdb.connect(); c.execute("LOAD httpfs")
