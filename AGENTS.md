@@ -209,6 +209,11 @@ kubectl -n geo-workflows get jobs | grep <name>
   lab's own cirrus Armada in `armada-jobs`. That namespace is shared by every cirrus queue, so
   the key's secrets sit there only for the length of the run (#1104). This is the only
   office-store access a build job ever has. Procedure, both paths: **skill `private-ingest`**.
+  Private data is never stored on NRP, and that includes NRP's own RustFS
+  (`rustfs.nrp-nautilus.io`): it is not suited to secure data. An app that serves private data
+  reads it from `s3.carlboettiger.info` with its own read-only key, as wyoming does. glen-ops
+  records tpl-internal reading `private-tpl` from NRP RustFS; that is a pending move, not a
+  precedent (#1104).
 
 ⛔ **Never add any other remote or secret to a workflow namespace.** If a job appears to need
 one, it is out of scope — stop and ask.

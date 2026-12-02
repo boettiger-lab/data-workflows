@@ -119,3 +119,9 @@ Revoke in the same session the run finishes: `rc admin service-account rm <admin
 `rc admin user remove <admin> <name>-publish`, delete both secrets from `armada-jobs`, then re-run
 the listing job and confirm the key is refused. The outputs stay in the private bucket. Private
 data gets no STAC entry in any public catalog.
+
+An app that serves the outputs gets a separate, standing **read-only** key on the output bucket
+alone (`GetBucketLocation`, `ListBucket`, `GetObject`), under its own parent user, with its
+secret in the namespace of the server that reads it, never `armada-jobs`. The app reads only
+from `s3.carlboettiger.info`, never a copy on NRP. Serving queries from beside the store (on
+cirrus) keeps the large scans off the office uplink; that deployment lives in the k8s repo.
