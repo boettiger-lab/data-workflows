@@ -59,7 +59,7 @@ spec:
           c = duckdb.connect(); c.execute("LOAD httpfs")
           c.execute("CREATE SECRET (TYPE S3, KEY_ID ?, SECRET ?, ENDPOINT ?, URL_STYLE 'path', USE_SSL false)",
                     [os.environ["AWS_ACCESS_KEY_ID"], os.environ["AWS_SECRET_ACCESS_KEY"], os.environ["AWS_S3_ENDPOINT"]])
-          c.execute("SET memory_limit='12GB'; SET preserve_insertion_order=false")
+          c.execute("SET temp_directory='/tmp/duckdb'; SET memory_limit='36GB'; SET threads=16; SET preserve_insertion_order=false")
           s = "s3://public-wetlands"
           old = c.execute(f"SELECT count(*) FROM read_parquet('{s}/nwi-v2.parquet')").fetchone()[0]
           n = c.execute(f"SELECT count(*) FROM read_parquet('{s}/nwi-dedupe/nwi-v2.parquet')").fetchone()[0]
@@ -88,8 +88,10 @@ spec:
           rclone copyto /tmp/c.json $B/nwi/collection.json $R
           date -u +"published %Y-%m-%dT%H:%M:%SZ"
         resources:
-          requests: {cpu: '8', memory: 16Gi, ephemeral-storage: 10Gi}
-          limits:   {cpu: '8', memory: 16Gi, ephemeral-storage: 10Gi}
+          # sized like the flat rewrite (nwi-dedupe-stage.yaml), which runs the same join over the 76 GB file;
+          # at 16Gi the dropped-rows join ran out of memory. Ephemeral above 50Gi: DuckDB spill.
+          requests: {cpu: '16', memory: 48Gi, ephemeral-storage: 60Gi}
+          limits:   {cpu: '16', memory: 48Gi, ephemeral-storage: 60Gi}
       volumes:
       - {name: rclone-config, secret: {secretName: rclone-config}}
       - {name: script, configMap: {name: nwi-dedupe-publish-script}}
