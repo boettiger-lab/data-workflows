@@ -65,8 +65,8 @@ spec:
           n = c.execute(f"SELECT count(*) FROM read_parquet('{s}/nwi-dedupe/nwi-v2.parquet')").fetchone()[0]
           d = c.execute(f"SELECT count(*) FROM read_parquet('{s}/nwi-dedupe/drop.parquet')").fetchone()[0]
           assert n == old - d, (old, n, d)
-          c.execute(f"""COPY (SELECT * FROM read_parquet('{s}/nwi-v2.parquet')
-                       SEMI JOIN read_parquet('{s}/nwi-dedupe/drop.parquet') USING (_cng_fid))
+          c.execute(f"""COPY (SELECT f.* FROM read_parquet('{s}/nwi-v2.parquet') f
+                       SEMI JOIN read_parquet('{s}/nwi-dedupe/drop.parquet') d USING (_cng_fid))
                        TO '{s}/nwi-dedupe/dropped-rows.parquet' (FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE 2000)""")
           k = c.execute(f"SELECT count(*) FROM read_parquet('{s}/nwi-dedupe/dropped-rows.parquet')").fetchone()[0]
           assert k == d, (k, d)
