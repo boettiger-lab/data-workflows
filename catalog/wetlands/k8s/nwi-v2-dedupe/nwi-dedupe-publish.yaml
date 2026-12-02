@@ -1,10 +1,15 @@
 # HAND-ROLLED: moves the deduplicated NWI GeoParquet and hex (#1111) from the staging prefix
 # nwi-dedupe/ over the live files, which the generator has no step for. Run only after the
 # staged files are verified (duplicate check returns 0; counts below).
-#   1. keep the current live files under nwi-predupe/ (removed by hand after verify-stac passes)
+#   1. rollback record: the live rows of the dropped features -> nwi-dedupe/dropped-rows.parquet
+#      (old file = published file + these rows). A full copy of the 76 GB file and its hex outlasts
+#      an opportunistic pod: the first run was preempted 23 minutes into that copy.
 #   2. nwi-dedupe/nwi-v2.parquet -> nwi-v2.parquet; nwi-dedupe/hex/ -> nwi-v2/hex/
 #   3. sizes and checksums of the live outputs (cng-datasets checksums)
 #   4. STAC: nwi_dedupe_stac.py on the live wetlands/nwi collection.json, then the publish guard
+# Every step can be repeated, so a preempted pod is simply retried (backoffLimit): the counts are
+# recorded in nwi-dedupe/COUNTS before anything live changes, each copy skips files already in
+# place, and the STAC edit is a no-op on a collection it has already updated.
 #   kubectl create configmap nwi-dedupe-publish-script -n geo-workflows \
 #     --from-file=nwi_dedupe_stac.py=catalog/wetlands/k8s/nwi-v2-dedupe/nwi_dedupe_stac.py \
 #     --dry-run=client -o yaml | kubectl apply -f -
@@ -16,7 +21,7 @@ metadata:
   namespace: geo-workflows
   labels: {k8s-app: nwi-dedupe-publish}
 spec:
-  backoffLimit: 0
+  backoffLimit: 6
   ttlSecondsAfterFinished: 604800
   template:
     metadata: {labels: {k8s-app: nwi-dedupe-publish}}
@@ -47,22 +52,29 @@ spec:
           R="--retries 10 --low-level-retries 20 --retries-sleep 20s"
           B=nrp:public-wetlands
           test "$(rclone lsf $B/nwi-dedupe/hex --dirs-only | wc -l)" -eq 10
-          read N D <<<"$(python3 - <<'PY'
+          if ! rclone cat $B/nwi-dedupe/COUNTS > /tmp/counts 2>/dev/null; then
+            python3 - <<'PY' > /tmp/counts
           import os, duckdb
           c = duckdb.connect(); c.execute("LOAD httpfs")
           c.execute("CREATE SECRET (TYPE S3, KEY_ID ?, SECRET ?, ENDPOINT ?, URL_STYLE 'path', USE_SSL false)",
                     [os.environ["AWS_ACCESS_KEY_ID"], os.environ["AWS_SECRET_ACCESS_KEY"], os.environ["AWS_S3_ENDPOINT"]])
+          c.execute("SET memory_limit='12GB'; SET preserve_insertion_order=false")
           s = "s3://public-wetlands"
           old = c.execute(f"SELECT count(*) FROM read_parquet('{s}/nwi-v2.parquet')").fetchone()[0]
           n = c.execute(f"SELECT count(*) FROM read_parquet('{s}/nwi-dedupe/nwi-v2.parquet')").fetchone()[0]
           d = c.execute(f"SELECT count(*) FROM read_parquet('{s}/nwi-dedupe/drop.parquet')").fetchone()[0]
           assert n == old - d, (old, n, d)
+          c.execute(f"""COPY (SELECT * FROM read_parquet('{s}/nwi-v2.parquet')
+                       SEMI JOIN read_parquet('{s}/nwi-dedupe/drop.parquet') USING (_cng_fid))
+                       TO '{s}/nwi-dedupe/dropped-rows.parquet' (FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE 2000)""")
+          k = c.execute(f"SELECT count(*) FROM read_parquet('{s}/nwi-dedupe/dropped-rows.parquet')").fetchone()[0]
+          assert k == d, (k, d)
           print(n, d)
           PY
-          )"
+            rclone rcat $B/nwi-dedupe/COUNTS < /tmp/counts
+          fi
+          read N D < /tmp/counts
           echo "features $N, dropped $D"
-          rclone copyto $B/nwi-v2.parquet $B/nwi-predupe/nwi-v2.parquet $R
-          rclone sync $B/nwi-v2/hex $B/nwi-predupe/hex $R
           rclone copyto $B/nwi-dedupe/nwi-v2.parquet $B/nwi-v2.parquet $R
           rclone sync $B/nwi-dedupe/hex $B/nwi-v2/hex $R
           cng-datasets checksums s3://public-wetlands/nwi-v2.parquet s3://public-wetlands/nwi-v2/hex/ \
