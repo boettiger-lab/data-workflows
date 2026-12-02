@@ -1,25 +1,91 @@
 # HAND-ROLLED: moves the deduplicated NWI GeoParquet and hex (#1111) from the staging prefix
 # nwi-dedupe/ over the live files, which the generator has no step for. Run only after the
-# staged files are verified (duplicate check returns 0; counts below).
-#   1. rollback record: the live rows of the dropped features -> nwi-dedupe/dropped-rows.parquet
-#      (old file = published file + these rows). A full copy of the 76 GB file and its hex outlasts
-#      an opportunistic pod: the first run was preempted 23 minutes into that copy.
-#   2. nwi-dedupe/nwi-v2.parquet -> nwi-v2.parquet; nwi-dedupe/hex/ -> nwi-v2/hex/
-#   3. sizes and checksums of the live outputs (cng-datasets checksums)
-#   4. STAC: nwi_dedupe_stac.py on the live wetlands/nwi collection.json, then the publish guard
-# Every step can be repeated, so a preempted pod is simply retried (backoffLimit): the counts are
-# recorded in nwi-dedupe/COUNTS before anything live changes, each copy skips files already in
-# place, and the STAC edit is a no-op on a collection it has already updated.
+# staged files are verified (duplicate check returns 0; counts below). Two jobs, in order:
+#   nwi-dedupe-rollback (step=rollback): counts the files (asserts staged = live - dropped) into
+#     nwi-dedupe/COUNTS and keeps the live rows of the dropped features as
+#     nwi-dedupe/dropped-rows.parquet (old file = published file + these rows). Nothing live changes.
+#     Sized like the flat rewrite, which runs the same join; it ran out of memory at 16Gi.
+#   nwi-dedupe-publish (step=publish): streams each staged file over its live path through the pod
+#     (RGW's server-side copy of the 76 GB object sat idle for nearly three hours), checks sizes,
+#     writes sizes and checksums (cng-datasets checksums), then applies nwi_dedupe_stac.py to the
+#     live wetlands/nwi collection.json behind the publish guard. Repeatable: a file already in
+#     place is skipped and the STAC edit is a no-op on a collection it has already updated.
 #   kubectl create configmap nwi-dedupe-publish-script -n geo-workflows \
 #     --from-file=nwi_dedupe_stac.py=catalog/wetlands/k8s/nwi-v2-dedupe/nwi_dedupe_stac.py \
 #     --dry-run=client -o yaml | kubectl apply -f -
-#   kubectl apply -n geo-workflows -f catalog/wetlands/k8s/nwi-v2-dedupe/nwi-dedupe-publish.yaml
+#   kubectl apply -n geo-workflows -f catalog/wetlands/k8s/nwi-v2-dedupe/nwi-dedupe-publish.yaml -l step=rollback
+#   kubectl apply -n geo-workflows -f catalog/wetlands/k8s/nwi-v2-dedupe/nwi-dedupe-publish.yaml -l step=publish
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: nwi-dedupe-rollback
+  namespace: geo-workflows
+  labels: {k8s-app: nwi-dedupe-publish, step: rollback}
+spec:
+  backoffLimit: 6
+  ttlSecondsAfterFinished: 604800
+  template:
+    metadata: {labels: {k8s-app: nwi-dedupe-publish}}
+    spec:
+      restartPolicy: Never
+      activeDeadlineSeconds: 10800
+      priorityClassName: opportunistic
+      containers:
+      - name: publish
+        image: ghcr.io/boettiger-lab/datasets:latest
+        imagePullPolicy: Always
+        env:
+        - name: AWS_ACCESS_KEY_ID
+          valueFrom: {secretKeyRef: {name: aws, key: AWS_ACCESS_KEY_ID}}
+        - name: AWS_SECRET_ACCESS_KEY
+          valueFrom: {secretKeyRef: {name: aws, key: AWS_SECRET_ACCESS_KEY}}
+        - {name: AWS_S3_ENDPOINT, value: rook-ceph-rgw-nautiluss3.rook}
+        - {name: AWS_HTTPS, value: 'false'}
+        - {name: AWS_VIRTUAL_HOSTING, value: 'FALSE'}
+        volumeMounts:
+        - {name: rclone-config, mountPath: /root/.config/rclone, readOnly: true}
+        command:
+        - bash
+        - -c
+        - |-
+          set -euo pipefail
+          R="--retries 10 --low-level-retries 20 --retries-sleep 20s"
+          B=nrp:public-wetlands
+          test "$(rclone lsf $B/nwi-dedupe/hex --dirs-only | wc -l)" -eq 10
+          python3 - <<'PY' > /tmp/counts
+          import os, duckdb
+          c = duckdb.connect(); c.execute("LOAD httpfs")
+          c.execute("CREATE SECRET (TYPE S3, KEY_ID ?, SECRET ?, ENDPOINT ?, URL_STYLE 'path', USE_SSL false)",
+                  [os.environ["AWS_ACCESS_KEY_ID"], os.environ["AWS_SECRET_ACCESS_KEY"], os.environ["AWS_S3_ENDPOINT"]])
+          c.execute("SET temp_directory='/tmp/duckdb'; SET memory_limit='36GB'; SET threads=16; SET preserve_insertion_order=false")
+          s = "s3://public-wetlands"
+          old = c.execute(f"SELECT count(*) FROM read_parquet('{s}/nwi-v2.parquet')").fetchone()[0]
+          n = c.execute(f"SELECT count(*) FROM read_parquet('{s}/nwi-dedupe/nwi-v2.parquet')").fetchone()[0]
+          d = c.execute(f"SELECT count(*) FROM read_parquet('{s}/nwi-dedupe/drop.parquet')").fetchone()[0]
+          assert n == old - d, (old, n, d)
+          c.execute(f"""COPY (SELECT f.* FROM read_parquet('{s}/nwi-v2.parquet') f
+                     SEMI JOIN read_parquet('{s}/nwi-dedupe/drop.parquet') d USING (_cng_fid))
+                     TO '{s}/nwi-dedupe/dropped-rows.parquet' (FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE 2000)""")
+          k = c.execute(f"SELECT count(*) FROM read_parquet('{s}/nwi-dedupe/dropped-rows.parquet')").fetchone()[0]
+          assert k == d, (k, d)
+          print(n, d)
+          PY
+          rclone rcat $B/nwi-dedupe/COUNTS < /tmp/counts
+          cat /tmp/counts
+        resources:
+          # sized like the flat rewrite (nwi-dedupe-stage.yaml), which runs the same join over the 76 GB file;
+          # at 16Gi the dropped-rows join ran out of memory. Ephemeral above 50Gi: DuckDB spill.
+          requests: {cpu: '16', memory: 48Gi, ephemeral-storage: 60Gi}
+          limits:   {cpu: '16', memory: 48Gi, ephemeral-storage: 60Gi}
+      volumes:
+      - {name: rclone-config, secret: {secretName: rclone-config}}
+---
 apiVersion: batch/v1
 kind: Job
 metadata:
   name: nwi-dedupe-publish
   namespace: geo-workflows
-  labels: {k8s-app: nwi-dedupe-publish}
+  labels: {k8s-app: nwi-dedupe-publish, step: publish}
 spec:
   backoffLimit: 6
   ttlSecondsAfterFinished: 604800
@@ -51,35 +117,24 @@ spec:
           set -euo pipefail
           R="--retries 10 --low-level-retries 20 --retries-sleep 20s"
           B=nrp:public-wetlands
-          test "$(rclone lsf $B/nwi-dedupe/hex --dirs-only | wc -l)" -eq 10
-          rclone cat $B/nwi-dedupe/COUNTS > /tmp/counts 2>/dev/null || :
-          if [ ! -s /tmp/counts ]; then  # rclone cat exits 0 on a missing object
-            python3 - <<'PY' > /tmp/counts
-          import os, duckdb
-          c = duckdb.connect(); c.execute("LOAD httpfs")
-          c.execute("CREATE SECRET (TYPE S3, KEY_ID ?, SECRET ?, ENDPOINT ?, URL_STYLE 'path', USE_SSL false)",
-                    [os.environ["AWS_ACCESS_KEY_ID"], os.environ["AWS_SECRET_ACCESS_KEY"], os.environ["AWS_S3_ENDPOINT"]])
-          c.execute("SET temp_directory='/tmp/duckdb'; SET memory_limit='36GB'; SET threads=16; SET preserve_insertion_order=false")
-          s = "s3://public-wetlands"
-          old = c.execute(f"SELECT count(*) FROM read_parquet('{s}/nwi-v2.parquet')").fetchone()[0]
-          n = c.execute(f"SELECT count(*) FROM read_parquet('{s}/nwi-dedupe/nwi-v2.parquet')").fetchone()[0]
-          d = c.execute(f"SELECT count(*) FROM read_parquet('{s}/nwi-dedupe/drop.parquet')").fetchone()[0]
-          assert n == old - d, (old, n, d)
-          c.execute(f"""COPY (SELECT f.* FROM read_parquet('{s}/nwi-v2.parquet') f
-                       SEMI JOIN read_parquet('{s}/nwi-dedupe/drop.parquet') d USING (_cng_fid))
-                       TO '{s}/nwi-dedupe/dropped-rows.parquet' (FORMAT parquet, COMPRESSION zstd, ROW_GROUP_SIZE 2000)""")
-          k = c.execute(f"SELECT count(*) FROM read_parquet('{s}/nwi-dedupe/dropped-rows.parquet')").fetchone()[0]
-          assert k == d, (k, d)
-          print(n, d)
-          PY
-            rclone rcat $B/nwi-dedupe/COUNTS < /tmp/counts
-          fi
-          read N D < /tmp/counts
+          read N D < <(rclone cat $B/nwi-dedupe/COUNTS)
+          [ -n "$D" ] || { echo "no nwi-dedupe/COUNTS: run the rollback job first"; exit 1; }
           echo "features $N, dropped $D"
-          rclone copyto $B/nwi-dedupe/nwi-v2.parquet $B/nwi-v2.parquet $R
-          rclone sync $B/nwi-dedupe/hex $B/nwi-v2/hex $R
+          size() { rclone lsjson "$1" | python3 -c "import json,sys; print(json.load(sys.stdin)[0]['Size'])"; }
+          put() {  # put <staged> <live>: stream through the pod, skipping a file already in place
+            local s; s=$(size "$1")
+            [ "$(size "$2" 2>/dev/null || echo -1)" = "$s" ] && { echo "in place: $2"; return 0; }
+            rclone cat "$1" | rclone rcat "$2" --streaming-upload-cutoff 0 $R
+            [ "$(size "$2")" = "$s" ] || { echo "size mismatch: $2"; exit 1; }
+            echo "copied $1 -> $2 ($s bytes)"
+          }
+          put $B/nwi-dedupe/nwi-v2.parquet $B/nwi-v2.parquet
+          for h in $(rclone lsf $B/nwi-dedupe/hex --dirs-only); do
+            put $B/nwi-dedupe/hex/${h}data_0.parquet $B/nwi-v2/hex/${h}data_0.parquet
+          done
+          test "$(rclone lsf $B/nwi-v2/hex --dirs-only | wc -l)" -eq 10
           cng-datasets checksums s3://public-wetlands/nwi-v2.parquet s3://public-wetlands/nwi-v2/hex/ \
-            --output s3://public-wetlands/nwi-v2.checksums.json --workers 8
+            --output s3://public-wetlands/nwi-v2.checksums.json --workers 4
           curl -fsSL https://raw.githubusercontent.com/SchmidtDSE/geo-workflows/main/scripts/stac-publish-guard.py -o /tmp/guard.py
           rclone cat $B/nwi/collection.json > /tmp/live.json
           cp /tmp/live.json /tmp/c.json
@@ -88,9 +143,9 @@ spec:
           rclone copyto /tmp/c.json $B/nwi/collection.json $R
           date -u +"published %Y-%m-%dT%H:%M:%SZ"
         resources:
-          # sized like the flat rewrite (nwi-dedupe-stage.yaml), which runs the same join over the 76 GB file;
-          # at 16Gi the dropped-rows join ran out of memory. Ephemeral above 50Gi: DuckDB spill.
-          requests: {cpu: '16', memory: 48Gi, ephemeral-storage: 60Gi}
+          # streaming copies: rclone buffers upload_concurrency x chunk_size (16 x 64Mi) and uses about a core
+          requests: {cpu: '2', memory: 2Gi, ephemeral-storage: 2Gi}
+          limits:   {cpu: '2', memory: 2Gi, ephemeral-storage: 2Gi}
           limits:   {cpu: '16', memory: 48Gi, ephemeral-storage: 60Gi}
       volumes:
       - {name: rclone-config, secret: {secretName: rclone-config}}
