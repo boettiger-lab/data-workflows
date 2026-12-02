@@ -143,9 +143,9 @@ spec:
           rclone copyto /tmp/c.json $B/nwi/collection.json $R
           date -u +"published %Y-%m-%dT%H:%M:%SZ"
         resources:
-          # streaming copies: rclone buffers upload_concurrency x chunk_size (16 x 64Mi) and uses about a core
-          requests: {cpu: '2', memory: 2Gi, ephemeral-storage: 2Gi}
-          limits:   {cpu: '2', memory: 2Gi, ephemeral-storage: 2Gi}
+          # streaming copies, measured at about 0.4 CPU and 390Mi; sized so use stays within NRP's ranges
+          requests: {cpu: '1', memory: 1Gi, ephemeral-storage: 2Gi}
+          limits:   {cpu: '1', memory: 1Gi, ephemeral-storage: 2Gi}
       volumes:
       - {name: rclone-config, secret: {secretName: rclone-config}}
       - {name: script, configMap: {name: nwi-dedupe-publish-script}}
