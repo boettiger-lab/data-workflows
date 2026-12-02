@@ -10,7 +10,7 @@ facility must have coordinates, and the row counts must not fall below --min-dc 
 truncated export). It exits non-zero on anything new, so the weekly sync stops and the last good
 version stays published.
 
-`build` writes OUT_DIR/fractracker/{data-centers,moratoriums}/{stac-collection.json,README.md}.
+`build` writes OUT_DIR/fractracker/{data-centers,moratoriums}/{collection.json,README.md}.
 Every count, range, extent and coded-value list is measured from the published GeoParquet and hex
 at build time; the provenance (access time, staged snapshot paths, sizes and sha256) is read from
 raw/fractracker/{,moratoriums/}PENDING (else CURRENT) and their snapshot manifests,
@@ -39,7 +39,7 @@ BUCKET = "public-datacenters"
 PUB = f"https://s3-west.nrp-nautilus.io/{BUCKET}"
 S3 = f"s3://{BUCKET}"
 ROOT = "https://s3-west.nrp-nautilus.io/public-data/stac/catalog.json"
-PARENT = f"{PUB}/stac-collection.json"
+PARENT = "../../catalog.json"
 LANDING = "https://www.fractracker.org/data-centers/"
 TERMS = "https://www.fractracker.org/terms-of-service/"
 DC_SHEET = "https://docs.google.com/spreadsheets/d/1JJ6kcVo-NjlAYtznwHOki2DVl4WWV6lhy-eXhFCdKKU"
@@ -62,7 +62,7 @@ EXT = [
 PROVIDERS = [
     {"name": "FracTracker Alliance", "roles": ["producer", "licensor"], "url": LANDING},
     {"name": "Boettiger Lab, UC Berkeley", "roles": ["processor"],
-     "url": "https://github.com/boettiger-lab/data-workflows"},
+     "url": "https://github.com/SchmidtDSE/geo-workflows"},
     {"name": "National Research Platform", "roles": ["host"], "url": "https://nationalresearchplatform.org"},
 ]
 H8_NOTE = ("H3 cell ID at resolution 8 (about 0.74 square kilometres on average), the catalog's common join "
@@ -341,7 +341,7 @@ def tile_cols(dic, names):
 
 def links(path, pm, extra):
     return [
-        {"rel": "self", "href": f"{PUB}/{path}/stac-collection.json", "type": "application/json"},
+        {"rel": "self", "href": f"{PUB}/{path}/collection.json", "type": "application/json"},
         {"rel": "root", "href": ROOT, "type": "application/json"},
         {"rel": "parent", "href": PARENT, "type": "application/json"},
         {"rel": "license", "href": TERMS, "type": "text/html", "title": "FracTracker Alliance Terms of Service"},
@@ -375,7 +375,7 @@ def collection(cid, title, desc, path, box, interval, dic, assets, keywords, pmk
 
 def merge_live(doc, path):
     try:
-        live = json.loads(fetch(f"{PUB}/{path}/stac-collection.json"))
+        live = json.loads(fetch(f"{PUB}/{path}/collection.json"))
     except urllib.error.HTTPError:
         return doc
     doc["created"] = live.get("created", doc["created"])
@@ -414,7 +414,7 @@ def build(args):
             doc = merge_live(doc, path)
         d = out / path
         d.mkdir(parents=True, exist_ok=True)
-        (d / "stac-collection.json").write_text(json.dumps(doc, indent=2) + "\n")
+        (d / "collection.json").write_text(json.dumps(doc, indent=2) + "\n")
         (d / "README.md").write_text(text)
         print("wrote", d)
 
@@ -556,7 +556,7 @@ def build_dc(q, asset, hexa, emit):
         + raw_text(accessed, raw, "The \"FracTracker Data Centers\" tab of the public sheet (" + DC_SHEET
                    + "), with the whole workbook (including its README tab) and the data dictionary,")
     )
-    doc = collection("fractracker-data-centers", f"FracTracker U.S. data centers ({n:,} facilities)", desc, p,
+    doc = collection("datacenters/fractracker/data-centers", f"FracTracker U.S. data centers ({n:,} facilities)", desc, p,
                      bbox(q, t), [f"{day(s['d0'])}T00:00:00Z", f"{accessed[:10]}T00:00:00Z"], cols, assets,
                      ["data centers", "energy", "infrastructure", "community advocacy", "United States",
                       "FracTracker Alliance"], "data-centers-pmtiles",
@@ -695,7 +695,7 @@ def build_mo(q, asset, hexa, emit):
         + " The Census 2024 Gazetteer and TIGER/Line files used for matching are staged in "
         "raw/fractracker/moratoriums/, listed with checksums in its MANIFEST.sha256."
     )
-    doc = collection("fractracker-moratoriums",
+    doc = collection("datacenters/fractracker/moratoriums",
                      f"FracTracker data center moratoriums and local actions ({n:,} records in {states} states)",
                      desc, p, bbox(q, t), [f"{day(s['de0'])}T00:00:00Z", f"{accessed[:10]}T00:00:00Z"], cols, assets,
                      ["data centers", "moratoriums", "zoning", "local government", "community advocacy",
@@ -721,7 +721,7 @@ def readme(p, title, layer, kind, summary, sql, prov, citation):
 
 {summary}
 
-STAC: {PUB}/{p}/stac-collection.json
+STAC: {PUB}/{p}/collection.json
 
 | File | Contents |
 |---|---|
