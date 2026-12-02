@@ -35,12 +35,13 @@ spec:
           test "$(rclone lsf -R --files-only $B/staging-chan/iucn/ | wc -l)" -gt 100 || { echo "staging-chan missing"; exit 1; }
           rclone lsf $B/staging-chan/species.csv | grep -q species.csv
           for t in species richness; do
-            rclone purge $B/iucn/$t/hex/ 2>/dev/null || true
-            rclone copy $B/staging-chan/iucn/$t/hex/ $B/iucn/$t/hex/ $R
+            # sync, not purge-then-copy: the live table stays readable throughout, and a preempted
+            # pod leaves it whole for the retry rather than half-copied
+            rclone sync $B/staging-chan/iucn/$t/hex/ $B/iucn/$t/hex/ $R
             echo "$t: $(rclone lsf -R --files-only $B/iucn/$t/hex/ | wc -l) files"
           done
           rclone copyto $B/staging-chan/species.csv $B/species.csv $R
-          curl -fsSL https://raw.githubusercontent.com/boettiger-lab/data-workflows/main/scripts/stac-publish-guard.py -o /tmp/guard.py
+          curl -fsSL https://raw.githubusercontent.com/SchmidtDSE/geo-workflows/main/scripts/stac-publish-guard.py -o /tmp/guard.py
           rclone cat $B/collection.json > /tmp/live.json
           cp /tmp/live.json /tmp/c.json
           python3 /script/set_chan_stac.py /tmp/c.json "$(date -u +%FT%TZ)"
