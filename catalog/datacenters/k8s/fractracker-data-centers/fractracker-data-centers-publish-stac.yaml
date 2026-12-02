@@ -7,7 +7,8 @@
 #
 # The files are built outside the repo (STAC JSON and READMEs are never committed) and shipped in
 # the fractracker-data-centers-stac ConfigMap:
-#   python3 catalog/datacenters/k8s/fractracker-data-centers/gen_stac.py $OUT
+#   python3 catalog/datacenters/k8s/fractracker-data-centers/gen_stac.py build $OUT --merge-live
+# The weekly sync (catalog/datacenters/k8s/fractracker-sync/) republishes without this job.
 #   scripts/default-style.py build <collection> --asset data-centers-pmtiles --column status ...
 #   scripts/default-style.py build <collection> --asset moratoriums-pmtiles --column action ...
 #   (after a first publish) scripts/thumbnail.py <live collection url> --out $OUT/thumbs
@@ -17,7 +18,7 @@
 #     --dry-run=client -o yaml | kubectl apply -f -
 #   kubectl apply -n geo-workflows -f catalog/datacenters/k8s/fractracker-data-centers/fractracker-data-centers-publish-stac.yaml
 #
-#   Issue: https://github.com/boettiger-lab/data-workflows/issues/931
+#   Issue: https://github.com/SchmidtDSE/geo-workflows/issues/931
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -48,7 +49,7 @@ spec:
           R="--retries 10 --low-level-retries 20 --retries-sleep 20s"
           # stac-publish-guard.py (#890): keep the live styles, renders and rel pmtiles links; refuse a
           # file that would drop the live column dictionary or revert an asset-key rename.
-          curl -fsSL https://raw.githubusercontent.com/boettiger-lab/data-workflows/main/scripts/stac-publish-guard.py -o /tmp/stac-guard/guard.py --create-dirs || exit 1
+          curl -fsSL https://raw.githubusercontent.com/SchmidtDSE/geo-workflows/main/scripts/stac-publish-guard.py -o /tmp/stac-guard/guard.py --create-dirs || exit 1
           guard_stac() {  # guard_stac <new.json> <nrp:path>; exits the job if the guard refuses
             case "$2" in *.json) ;; *) return 0 ;; esac
             rclone cat "$2" > /tmp/stac-guard/live.json 2>/dev/null || : > /tmp/stac-guard/live.json
@@ -57,7 +58,7 @@ spec:
           mkdir -p /tmp/stac && cp -L /stac/* /tmp/stac/ && ls -l /tmp/stac
           python3 - <<'PY'
           import json
-          for f, cid in (("dc", "fractracker-data-centers"), ("mo", "fractracker-moratoriums")):
+          for f, cid in (("dc", "datacenters/fractracker/data-centers"), ("mo", "datacenters/fractracker/moratoriums")):
               c = json.load(open(f"/tmp/stac/{f}.json"))
               assert c["id"] == cid and c["license"] == "other", (c["id"], c["license"])
               assert any(l["rel"] == "license" for l in c["links"]), "no license link"
@@ -66,7 +67,7 @@ spec:
           PY
           put() {  # put <file in /tmp/stac> <nrp path>; skips an optional file that is absent
             [ -f "/tmp/stac/$1" ] || { echo "skip $1"; return 0; }
-            case "$2" in */stac-collection.json) guard_stac "/tmp/stac/$1" "$2" ;; esac
+            case "$2" in */collection.json) guard_stac "/tmp/stac/$1" "$2" ;; esac
             rclone copyto "/tmp/stac/$1" "$2" $R --s3-no-check-bucket
             echo "put $1 -> $2"
           }
@@ -75,11 +76,11 @@ spec:
           put dc-style.json     $D/styles/data-centers-status.json
           put dc-thumbnail.png  $D/thumbnail.png
           put dc-README.md      $D/README.md
-          put dc.json           $D/stac-collection.json
+          put dc.json           $D/collection.json
           put mo-style.json     $M/styles/moratoriums-action.json
           put mo-thumbnail.png  $M/thumbnail.png
           put mo-README.md      $M/README.md
-          put mo.json           $M/stac-collection.json
+          put mo.json           $M/collection.json
           echo OK
         resources:
           requests: {cpu: '1', memory: 1Gi, ephemeral-storage: 1Gi}
