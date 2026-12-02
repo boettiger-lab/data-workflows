@@ -42,7 +42,7 @@ Exit 0 means NEW.json is safe to upload.
 
 In a job (the image has no repo checkout, so fetch it; `curl -f` fails closed):
 
-  curl -fsSL https://raw.githubusercontent.com/boettiger-lab/data-workflows/main/scripts/stac-publish-guard.py -o /tmp/stac-guard/guard.py --create-dirs
+  curl -fsSL https://raw.githubusercontent.com/SchmidtDSE/geo-workflows/main/scripts/stac-publish-guard.py -o /tmp/stac-guard/guard.py --create-dirs
   guard_stac() {  # guard_stac <new.json> <nrp:path>; exits the job if the guard refuses
     case "$2" in *.json) ;; *) return 0 ;; esac
     rclone cat "$2" > /tmp/stac-guard/live.json 2>/dev/null || : > /tmp/stac-guard/live.json

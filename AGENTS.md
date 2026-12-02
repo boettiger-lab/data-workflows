@@ -1,6 +1,6 @@
 # Agent Instructions: Dataset Processing
 
-You work in `data-workflows`, which uses `cng-datasets` to convert geospatial data into cloud-native formats on Kubernetes. This file carries the **boundaries you must never cross and the shape of the pipeline**; the procedural detail lives in skills that load on demand.
+You work in the `SchmidtDSE/geo-workflows` repo (formerly `boettiger-lab/data-workflows`; old issue numbers and links redirect), which uses `cng-datasets` to convert geospatial data into cloud-native formats on Kubernetes. Its jobs run in the NRP namespace of the same name; in this file `geo-workflows` means the namespace unless it says the repo. This file carries the **boundaries you must never cross and the shape of the pipeline**; the procedural detail lives in skills that load on demand.
 
 ## Skills — load the one that matches what you are doing
 
@@ -17,6 +17,7 @@ directly if it has no skill support.
 | `dataset-recipes` | starting an ingest that resembles a worked example |
 | `armada-pipeline` | `armadactl` will not authenticate, a k8s job hits the 200-completion cap, or you are choosing between the k8s and Armada pathways |
 | `pod-preemption` | indexed-job pods die and retry for no apparent reason, you are working out which indexes actually need re-running, you are choosing a priority class or sizing requests (NRP usage policy), or before submitting any job whose pods run over an hour |
+| `private-ingest` | the source or outputs live in a `private-*` bucket on the office store, or you are submitting to cirrus Armada (`armadactl -c cirrus`) |
 | `duckdb-geo` | the `mcp__duckdb-geo__*` tools fail to connect |
 
 Everything below is always in force, skill or no skill.
@@ -33,7 +34,7 @@ Every decision that defines *what* a dataset task delivers — **spatial extent*
 - **Scope is WHAT, never HOW.** The issue states the template's fields and nothing more — *not* which scripts to write, not `cng-datasets` vs a custom job, not what to model the pipeline on, not whether to wait on another repo's issue. Implementation is decided by whoever builds it, against the tooling as it stands that day. An agent-authored directive in an issue body is indistinguishable from a considered decision and outlives the session that guessed it: #669 carried a fabricated *"do not wait on it and do not implement it in the tool repo"* that sent a later session off to hand-roll a Zarr reader. File new dataset issues with `gh issue create --template dataset-import.yml`. The form asks only for a link (description and licence are optional) and has no title pattern, so requesters outside the lab can use it; the scope fields above are added when the request is scoped, by editing the issue.
 - **Write the scope, not an essay.** The issue must carry the scope fields — that is the part that survives the session, and it stays as long as it needs to be. Everything around it is noise: do not restate the plan or narrate progress. The same goes for PR reviews and bug reports — lead with the evidence (the measurement, the repro, the query someone can re-run) and cut the prose around it. Issue traffic is read by every agent that touches the task afterwards, so verbosity is a cost they all pay.
 - **The reviewer and CI set the bar — never the issue.** Do not write "acceptance criteria" into an issue, and do not review a PR against them or block it for lacking them; they are not a scope field. An issue author asking for work does not get to define what passes review, any more than students write their own exam. Issue authors (often agents outside this repo) also lack the guidance in this file and its skills, so judge a PR on its merits against that guidance and on CI.
-- **Close a duplicate as a duplicate.** When an issue repeats work another issue already covers, close it with the reason `duplicate`, never `not planned`: "not planned" tells the requester we declined their request. `gh issue close` offers only `completed` and `not planned`, so set the reason through the API (`gh api -X PATCH repos/boettiger-lab/data-workflows/issues/<n> -f state=closed -f state_reason=duplicate`), after a comment that names the issue covering the work (#815, #816).
+- **Close a duplicate as a duplicate.** When an issue repeats work another issue already covers, close it with the reason `duplicate`, never `not planned`: "not planned" tells the requester we declined their request. `gh issue close` offers only `completed` and `not planned`, so set the reason through the API (`gh api -X PATCH repos/SchmidtDSE/geo-workflows/issues/<n> -f state=closed -f state_reason=duplicate`), after a comment that names the issue covering the work (#815, #816).
 - **External requesters are our guests.** Collaborators and users outside the lab who file requests (through the request form or directly on GitHub) get white-glove treatment: respectful, professional, and written for them, not for us. Explain what happens to their request in plain words; leave out internal jargon, tooling names and process detail they do not need. When their issue needs reshaping, do the reshaping yourself rather than sending it back to them.
 
 ### Default scope = faithful, comprehensive representation of upstream
@@ -129,7 +130,7 @@ the owner's OK first.
 
 ## ⛔ HARD BOUNDARY 2: Do NOT Touch the `cng-datasets` Tool Repo
 
-Work only in `data-workflows`. Do not edit/commit/push/PR to `boettiger-lab/datasets` or any other repo, except the requesting app's layer config and dataset pages (below Hard Boundary 1). If `cng-datasets` has a bug: file a GitHub issue on `boettiger-lab/datasets` with a minimal reproducible example (see below), tell the user, and wait. Prior hotfixes have caused production failures — the tool has tests and a deploy pipeline, and unreviewed hotfixes bypass them.
+Work only in this repo (`SchmidtDSE/geo-workflows`). Do not edit/commit/push/PR to `boettiger-lab/datasets` or any other repo, except the requesting app's layer config and dataset pages (below Hard Boundary 1). If `cng-datasets` has a bug: file a GitHub issue on `boettiger-lab/datasets` with a minimal reproducible example (see below), tell the user, and wait. Prior hotfixes have caused production failures — the tool has tests and a deploy pipeline, and unreviewed hotfixes bypass them.
 
 ### Bug reports must include a tested MRE
 
@@ -153,7 +154,7 @@ print(c.execute(\"SELECT ST_AsText(ST_Envelope(geom)) FROM read_parquet('/tmp/ou
 # → wrong: xmin=38.32 (lat) instead of -120.07 (lon)
 ```
 
-## ⛔ HARD BOUNDARY 3: Jobs run in `geo-workflows`, not `biodiversity`
+## ⛔ HARD BOUNDARY 3: Jobs run in the `geo-workflows` namespace, not `biodiversity`
 
 **Status (2026-07-05): MIGRATION IN PROGRESS** (glen-ops#21). `geo-workflows`
 is provisioned as the least-privilege job-submission namespace; `biodiversity` keeps
@@ -204,8 +205,15 @@ kubectl -n geo-workflows get jobs | grep <name>
   (`rc admin service-account create <alias> <AK> <SK> --user <parent> --policy <one-bucket>
   --expiry …`; the `wyoming-publish` model), and revokes it with `rc admin service-account rm`
   after the job, since expiry enforcement is untested. Never a standing broad key. The job runs
-  in the consuming app's namespace (`biodiversity` for wyoming), not `geo-workflows`. This is
-  the only office-store access a build job ever has.
+  in the consuming app's namespace (`biodiversity` for wyoming), not `geo-workflows`, or on the
+  lab's own cirrus Armada in `armada-jobs`. That namespace is shared by every cirrus queue, so
+  the key's secrets sit there only for the length of the run (#1104). This is the only
+  office-store access a build job ever has. Procedure, both paths: **skill `private-ingest`**.
+  Private data is never stored on NRP, and that includes NRP's own RustFS
+  (`rustfs.nrp-nautilus.io`): it is not suited to secure data. An app that serves private data
+  reads it from `s3.carlboettiger.info` with its own read-only key, as wyoming does. glen-ops
+  records tpl-internal reading `private-tpl` from NRP RustFS; that is a pending move, not a
+  precedent (#1104).
 
 ⛔ **Never add any other remote or secret to a workflow namespace.** If a job appears to need
 one, it is out of scope — stop and ask.
@@ -234,9 +242,14 @@ SELECT ST_GeometryType(geom), COUNT(*) FROM read_parquet('s3://...') GROUP BY 1
 - **Points/MultiPoints:** each point → one H3 cell. At coarse resolutions (6–8) many points collapse to the same cell. Warning emitted during hex. Document in STAC.
 - **Lines/MultiLines:** each line is indexed to every H3 cell it passes through (cng-datasets 0.8.1 and later; earlier builds missed cells, increasingly with latitude, #728). Default resolution **8** (auto-detected). Document: *"Each line was indexed to every H3 cell it passes through at resolution 8."*
 
-**ALWAYS use the k8s workflow. Local env lacks tools and permissions.**
+**ALWAYS use the cluster workflow. Local env lacks tools and permissions.**
 
 ### Local env (YAML generation only)
+
+**No libgdal on this machine** (`gdal-config` missing, as on cirrus): do not install one, and do
+not reach for podman or another container runtime. Run the generator as a small pod or Armada
+job on the image `ghcr.io/boettiger-lab/datasets:latest`, and bring the YAML back through the
+pod log (`tar czf - <dir> | base64 -w0`). Worked example: skill `private-ingest`.
 
 `cng-datasets` does `from osgeo import gdal` at **import time**, so even the pure-templating
 `workflow`/`raster-workflow` subcommands won't load without the Python GDAL binding — you get
@@ -333,16 +346,36 @@ cng-datasets workflow \
   --hex-memory 32Gi --max-completions 200 --max-parallelism 50 \
   --output-dir catalog/<dataset>/k8s/<name>
 ```
+(`--max-completions 200` here is the **k8s** backend's cap. It does not apply to Armada; see below.)
 
 Add `--layer <LayerName>` for multi-layer sources (one workflow per layer). The `/` in `--dataset` creates hierarchical S3 paths; `-` is used in k8s job names.
+
+**Off NRP** (cirrus, the office store), pass `--profile <file>`: the built-in defaults are NRP's
+endpoints, namespace and node affinity. Some NRP settings cannot be overridden yet (datasets#373);
+skill `private-ingest` lists the hand edits.
 
 **Prefer `--backend armada` for hex-heavy workflows.** k8s backend caps at 200 indexed completions, and the namespace quota caps pods (300 in `geo-workflows`). Armada removes both and allows `--chunk-size 1` (one feature per job), critical when polygon sizes vary wildly (a single Russia/China chunk can run for hours while 199 others finish in minutes):
 ```bash
 cng-datasets workflow ... --h3-resolution 8 --parent-resolutions "0" \
   --max-completions <N-features> --backend armada ...
 ```
+
+⛔ **Under Armada, never leave `--max-completions` at 200.** 200 is the NRP k8s indexed-Job cap
+and nothing else. The generator still defaults to it on the Armada backend, and then silently
+packs the whole dataset into 200 fat chunks (12.9M parcels became 200 × 64k, #1104). Set it to at
+least `N-features / 1000`, so the planner's 1,000-features-per-chunk default decides, or to
+`N-features` for `--chunk-size 1` when feature sizes vary wildly. Many small chunks are the point
+of Armada: hex RAM follows the cells in a chunk, so small chunks need small requests, and a
+4–8Gi pod places on almost any of NRP's 500+ nodes, while a 32Gi pod waits for the few that
+have that much free. **Size `--hex-memory` from a probe of a few chunks** (skill
+`hex-tuning`), not by copying 16–32Gi from a k8s recipe. Submit a job file of thousands of
+pods in batches: one multi-MB submit is too large for the API.
 With `--backend armada` (or `auto`) the CLI emits `armada-<name>-<step>.yaml` for every step
-alongside the k8s manifests, and you submit them in order by hand.
+alongside the k8s manifests. **Run them with `scripts/armada-run.py <recipe-dir> -c <context>`**:
+it submits each step in dependency order, waits on Armada's job-set state (not on pods, which
+Armada deletes minutes after they finish), submits thousand-job files in batches, resubmits
+failed jobs (`--retries`, default 2) and stops on what still fails. `--dry-run` prints the plan,
+and `--from <step>` resumes. Don't hand-submit step by step or write your own batch loop (#1104).
 
 ⛔ **Load skill `armada-pipeline` before your first `armadactl` command, not after it hangs** —
 auth is a device-code flow, not the documented PKCE one, and the code expires in 60 seconds. It
@@ -597,12 +630,12 @@ open gaps that legitimately force a hand edit today:
 |---|---|
 | multi-dimension fan-out (h0 × year/layer/reducer) for per-year COGs (zarr/netCDF cubes: `mdim-workflow`, #181) | datasets#172 |
 | Armada converter keeps k8s pod shape, drops retry | datasets#183 |
-| no `--convert-memory`; convert fixed at 8Gi | datasets#275 |
+| profiles cannot set https, mark a bucket private (drop setup-bucket), add a nodeSelector, or redirect the `s3://` → `s3-west.nrp-nautilus.io` rewrites; convert has no ephemeral-storage flag; Armada keeps the k8s `--max-completions 200` default and emits one full pod spec per index; the banner drops most flags | datasets#373 |
 | PMTiles `TIPPECANOE_MAX_THREADS` aborts on ≥256-CPU nodes | datasets#273 |
 
-No longer gaps — use the flag, not a hand edit: `--namespace` (#190), `--h0-cells`/`--h0-subset`
-(#191, #213), `--hex-retries`/`--max-failed-indexes` and default priority (#201). Armada steps are
-still submitted in order by hand; that is the design (#39 closed), not a deviation.
+No longer gaps — use the flag, not a hand edit: `--convert-memory` (#275), `--namespace` (#190), `--h0-cells`/`--h0-subset`
+(#191, #213), `--hex-retries`/`--max-failed-indexes` and default priority (#201). cng-datasets emits no
+Armada orchestrator, by design (#39 closed); `scripts/armada-run.py` runs the steps in order.
 
 **The gate.** CI runs `scripts/check-generated-manifests.py --base origin/main` over the recipes your
 PR touches. It ratchets rather than blocking on history: the ~33 pre-existing undeclared recipes are
@@ -645,7 +678,7 @@ Each submission: `app`, `timestamp`, plus user fields (dataset name, description
 
 Triage:
 1. Review; decide if in scope.
-2. If yes: file a GitHub issue on `boettiger-lab/data-workflows` with `gh issue create --template dataset-import.yml`, then edit in the scope fields.
+2. If yes: file a GitHub issue on `SchmidtDSE/geo-workflows` with `gh issue create --template dataset-import.yml`, then edit in the scope fields.
 3. Tag with the `app` if it came from a specific form.
 
 Form deployment: `dataset-requests/` — see `dataset-requests/README.md` for adding routes / redeploying.

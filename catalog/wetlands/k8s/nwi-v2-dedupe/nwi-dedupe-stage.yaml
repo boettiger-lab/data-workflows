@@ -1,0 +1,123 @@
+# HAND-ROLLED: removes NWI records duplicated across state files (#1111), a fix to a published
+# layer that cng-datasets has no step for. Writes only the staging prefix
+# s3://public-wetlands/nwi-dedupe/; nothing live changes until nwi-dedupe-publish.yaml.
+# Each step runs at opportunistic and is expected to finish within an hour; apply in order,
+# waiting for each to complete:
+#   kubectl create configmap nwi-dedupe-script -n geo-workflows \
+#     --from-file=nwi_dedupe.py=catalog/wetlands/k8s/nwi-v2-dedupe/nwi_dedupe.py \
+#     --dry-run=client -o yaml | kubectl apply -f -
+#   kubectl apply -n geo-workflows -f nwi-dedupe-stage.yaml -l step=plan
+#   kubectl apply -n geo-workflows -f nwi-dedupe-stage.yaml -l step=rewrite   # flat + hex together
+# Ephemeral 60Gi (above the 50Gi default): DuckDB spills the plan's 38M-row key table and the
+# largest hex partition's sort (120M rows) to /tmp.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: nwi-dedupe-plan
+  namespace: geo-workflows
+  labels: {k8s-app: nwi-dedupe, step: plan}
+spec:
+  backoffLimit: 2
+  ttlSecondsAfterFinished: 604800
+  template:
+    metadata: {labels: {k8s-app: nwi-dedupe}}
+    spec:
+      restartPolicy: Never
+      activeDeadlineSeconds: 7200
+      priorityClassName: opportunistic
+      containers:
+      - name: plan
+        image: ghcr.io/boettiger-lab/datasets:latest
+        imagePullPolicy: Always
+        command: [python3, /script/nwi_dedupe.py, plan]
+        env:
+        - name: AWS_ACCESS_KEY_ID
+          valueFrom: {secretKeyRef: {name: aws, key: AWS_ACCESS_KEY_ID}}
+        - name: AWS_SECRET_ACCESS_KEY
+          valueFrom: {secretKeyRef: {name: aws, key: AWS_SECRET_ACCESS_KEY}}
+        - {name: AWS_S3_ENDPOINT, value: rook-ceph-rgw-nautiluss3.rook}
+        - {name: DUCKDB_MEMORY, value: 36GB}
+        - {name: DUCKDB_THREADS, value: '16'}
+        volumeMounts:
+        - {name: script, mountPath: /script, readOnly: true}
+        resources:
+          requests: {cpu: '16', memory: 48Gi, ephemeral-storage: 60Gi}
+          limits:   {cpu: '16', memory: 48Gi, ephemeral-storage: 60Gi}
+      volumes:
+      - {name: script, configMap: {name: nwi-dedupe-script}}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: nwi-dedupe-flat
+  namespace: geo-workflows
+  labels: {k8s-app: nwi-dedupe, step: rewrite}
+spec:
+  backoffLimit: 2
+  ttlSecondsAfterFinished: 604800
+  template:
+    metadata: {labels: {k8s-app: nwi-dedupe}}
+    spec:
+      restartPolicy: Never
+      activeDeadlineSeconds: 7200
+      priorityClassName: opportunistic
+      containers:
+      - name: flat
+        image: ghcr.io/boettiger-lab/datasets:latest
+        imagePullPolicy: Always
+        command: [python3, /script/nwi_dedupe.py, flat]
+        env:
+        - name: AWS_ACCESS_KEY_ID
+          valueFrom: {secretKeyRef: {name: aws, key: AWS_ACCESS_KEY_ID}}
+        - name: AWS_SECRET_ACCESS_KEY
+          valueFrom: {secretKeyRef: {name: aws, key: AWS_SECRET_ACCESS_KEY}}
+        - {name: AWS_S3_ENDPOINT, value: rook-ceph-rgw-nautiluss3.rook}
+        - {name: DUCKDB_MEMORY, value: 36GB}
+        - {name: DUCKDB_THREADS, value: '16'}
+        volumeMounts:
+        - {name: script, mountPath: /script, readOnly: true}
+        resources:
+          requests: {cpu: '16', memory: 48Gi, ephemeral-storage: 60Gi}
+          limits:   {cpu: '16', memory: 48Gi, ephemeral-storage: 60Gi}
+      volumes:
+      - {name: script, configMap: {name: nwi-dedupe-script}}
+---
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: nwi-dedupe-hex
+  namespace: geo-workflows
+  labels: {k8s-app: nwi-dedupe, step: rewrite}
+spec:
+  completions: 10
+  parallelism: 10
+  completionMode: Indexed
+  backoffLimitPerIndex: 2
+  maxFailedIndexes: 10
+  ttlSecondsAfterFinished: 604800
+  template:
+    metadata: {labels: {k8s-app: nwi-dedupe}}
+    spec:
+      restartPolicy: Never
+      activeDeadlineSeconds: 3600
+      priorityClassName: opportunistic
+      containers:
+      - name: hex
+        image: ghcr.io/boettiger-lab/datasets:latest
+        imagePullPolicy: Always
+        command: [bash, -c, 'exec python3 /script/nwi_dedupe.py hex "$JOB_COMPLETION_INDEX"']
+        env:
+        - name: AWS_ACCESS_KEY_ID
+          valueFrom: {secretKeyRef: {name: aws, key: AWS_ACCESS_KEY_ID}}
+        - name: AWS_SECRET_ACCESS_KEY
+          valueFrom: {secretKeyRef: {name: aws, key: AWS_SECRET_ACCESS_KEY}}
+        - {name: AWS_S3_ENDPOINT, value: rook-ceph-rgw-nautiluss3.rook}
+        - {name: DUCKDB_MEMORY, value: 24GB}
+        - {name: DUCKDB_THREADS, value: '8'}
+        volumeMounts:
+        - {name: script, mountPath: /script, readOnly: true}
+        resources:
+          requests: {cpu: '8', memory: 32Gi, ephemeral-storage: 60Gi}
+          limits:   {cpu: '8', memory: 32Gi, ephemeral-storage: 60Gi}
+      volumes:
+      - {name: script, configMap: {name: nwi-dedupe-script}}

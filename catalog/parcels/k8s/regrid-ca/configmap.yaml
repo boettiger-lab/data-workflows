@@ -1,0 +1,712 @@
+# Auto-generated ConfigMap containing job definitions
+# Generated from: regrid-ca-setup-bucket.yaml, regrid-ca-convert.yaml, regrid-ca-pmtiles.yaml, regrid-ca-hex.yaml, regrid-ca-repartition.yaml
+# Generation command: cng-datasets workflow --dataset regrid-ca --source-url s3://private-parcels-ca/ReGRID_Nov2026.gdb --bucket private-parcels-data --h3-resolution 11 --parent-resolutions "10,9,8,0" --polyfill overlap --cells-per-chunk 5000000
+#
+# This ConfigMap is equivalent to running:
+#   kubectl create configmap regrid-ca-yamls \
+#     --from-file=regrid-ca-setup-bucket.yaml \
+#     --from-file=regrid-ca-convert.yaml \
+#     --from-file=regrid-ca-pmtiles.yaml \
+#     --from-file=regrid-ca-hex.yaml \
+#     --from-file=regrid-ca-repartition.yaml
+#
+# To update: regenerate workflow with cng-datasets and re-apply with kubectl apply -f configmap.yaml
+apiVersion: v1
+data:
+  regrid-ca-checksums.yaml: |
+    apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: regrid-ca-checksums
+      namespace: armada-jobs
+      labels:
+        k8s-app: regrid-ca-checksums
+    spec:
+      completions: 1
+      parallelism: 1
+      backoffLimit: 2
+      ttlSecondsAfterFinished: 10800
+      template:
+        metadata:
+          labels:
+            k8s-app: regrid-ca-checksums
+        spec:
+          restartPolicy: Never
+          containers:
+          - name: checksums-task
+            image: ghcr.io/boettiger-lab/datasets:latest
+            imagePullPolicy: Always
+            env:
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: private-parcels-rw
+                  key: AWS_ACCESS_KEY_ID
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: private-parcels-rw
+                  key: AWS_SECRET_ACCESS_KEY
+            - name: AWS_S3_ENDPOINT
+              value: s3.carlboettiger.info
+            - name: AWS_PUBLIC_ENDPOINT
+              value: s3.carlboettiger.info
+            - name: AWS_HTTPS
+              value: 'false'
+            - name: AWS_VIRTUAL_HOSTING
+              value: 'FALSE'
+            command:
+            - bash
+            - -c
+            - |
+              set -e
+              cng-datasets checksums s3://private-parcels-data/regrid-ca.parquet s3://private-parcels-data/regrid-ca.pmtiles s3://private-parcels-data/regrid-ca/hex/ --output s3://private-parcels-data/regrid-ca.checksums.json --workers 8
+            resources:
+              requests:
+                cpu: '4'
+                memory: 2Gi
+              limits:
+                cpu: '4'
+                memory: 2Gi
+  regrid-ca-convert.yaml: |
+    apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: regrid-ca-convert
+      namespace: armada-jobs
+      labels:
+        k8s-app: regrid-ca-convert
+    spec:
+      completions: 1
+      parallelism: 1
+      backoffLimit: 1
+      ttlSecondsAfterFinished: 10800
+      template:
+        metadata:
+          labels:
+            k8s-app: regrid-ca-convert
+        spec:
+          restartPolicy: Never
+          containers:
+          - name: convert-task
+            image: ghcr.io/boettiger-lab/datasets:latest
+            imagePullPolicy: Always
+            env:
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: private-parcels-rw
+                  key: AWS_ACCESS_KEY_ID
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: private-parcels-rw
+                  key: AWS_SECRET_ACCESS_KEY
+            - name: AWS_S3_ENDPOINT
+              value: s3.carlboettiger.info
+            - name: AWS_PUBLIC_ENDPOINT
+              value: s3.carlboettiger.info
+            - name: AWS_HTTPS
+              value: 'false'
+            - name: AWS_VIRTUAL_HOSTING
+              value: 'FALSE'
+            - name: BUCKET
+              value: private-parcels-data
+            - name: DUCKDB_MEMORY_LIMIT
+              value: 27GiB
+            volumeMounts:
+            - name: rclone-config
+              mountPath: /root/.config/rclone
+              readOnly: true
+            command:
+            - bash
+            - -c
+            - |
+              set -e
+              cng-convert-to-parquet \
+                s3://private-parcels-ca/ReGRID_Nov2026.gdb \
+                s3://private-parcels-data/regrid-ca.parquet \
+                --row-group-size 10000 \
+                --layer CA_Parcels \
+                --expect-features 12868224
+            resources:
+              requests:
+                cpu: '4'
+                memory: 32Gi
+              limits:
+                cpu: '4'
+                memory: 32Gi
+          volumes:
+          - name: rclone-config
+            secret:
+              secretName: rclone-config-private-parcels-rw
+  regrid-ca-hex.yaml: |
+    apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: regrid-ca-hex
+      namespace: armada-jobs
+      labels:
+        k8s-app: regrid-ca-hex
+    spec:
+      completions: 13000
+      parallelism: 50
+      completionMode: Indexed
+      backoffLimitPerIndex: 2
+      maxFailedIndexes: 1
+      podFailurePolicy:
+        rules:
+        - action: Ignore
+          onPodConditions:
+          - type: DisruptionTarget
+      ttlSecondsAfterFinished: 10800
+      template:
+        metadata:
+          labels:
+            k8s-app: regrid-ca-hex
+        spec:
+          restartPolicy: Never
+          containers:
+          - name: hex-task
+            image: ghcr.io/boettiger-lab/datasets:latest
+            imagePullPolicy: Always
+            env:
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: private-parcels-rw
+                  key: AWS_ACCESS_KEY_ID
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: private-parcels-rw
+                  key: AWS_SECRET_ACCESS_KEY
+            - name: AWS_S3_ENDPOINT
+              value: s3.carlboettiger.info
+            - name: AWS_PUBLIC_ENDPOINT
+              value: s3.carlboettiger.info
+            - name: AWS_HTTPS
+              value: 'false'
+            - name: AWS_VIRTUAL_HOSTING
+              value: 'FALSE'
+            - name: TMPDIR
+              value: /tmp
+            - name: BUCKET
+              value: private-parcels-data
+            - name: DATASET
+              value: regrid-ca
+            - name: DUCKDB_MEMORY_LIMIT
+              value: 13GiB
+            command:
+            - bash
+            - -c
+            - |-
+              set -e
+              cng-datasets vector --input s3://private-parcels-data/regrid-ca.parquet --output s3://private-parcels-data/regrid-ca/chunks --chunk-id ${JOB_COMPLETION_INDEX} --chunk-size 1000 --intermediate-chunk-size 10 --resolution 11 --parent-resolutions 10,9,8,0 --plan s3://private-parcels-data/regrid-ca/_hex_plan.parquet --polyfill overlap
+            resources:
+              requests:
+                cpu: '4'
+                memory: 16Gi
+                ephemeral-storage: 10Gi
+              limits:
+                cpu: '4'
+                memory: 16Gi
+                ephemeral-storage: 10Gi
+  regrid-ca-plan.yaml: |
+    apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: regrid-ca-plan
+      namespace: armada-jobs
+      labels:
+        k8s-app: regrid-ca-plan
+    spec:
+      completions: 1
+      parallelism: 1
+      backoffLimit: 1
+      ttlSecondsAfterFinished: 10800
+      template:
+        metadata:
+          labels:
+            k8s-app: regrid-ca-plan
+        spec:
+          restartPolicy: Never
+          containers:
+          - name: plan-task
+            image: ghcr.io/boettiger-lab/datasets:latest
+            imagePullPolicy: Always
+            env:
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: private-parcels-rw
+                  key: AWS_ACCESS_KEY_ID
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: private-parcels-rw
+                  key: AWS_SECRET_ACCESS_KEY
+            - name: AWS_S3_ENDPOINT
+              value: s3.carlboettiger.info
+            - name: AWS_PUBLIC_ENDPOINT
+              value: s3.carlboettiger.info
+            - name: AWS_HTTPS
+              value: 'false'
+            - name: AWS_VIRTUAL_HOSTING
+              value: 'FALSE'
+            - name: BUCKET
+              value: private-parcels-data
+            command:
+            - bash
+            - -c
+            - |-
+              set -e
+              cng-datasets vector-plan --input s3://private-parcels-data/regrid-ca.parquet --output s3://private-parcels-data/regrid-ca/_hex_plan.parquet --resolution 11 --cells-per-chunk 5000000 --max-chunks 13000
+            terminationMessagePolicy: File
+            resources:
+              requests:
+                cpu: '2'
+                memory: 16Gi
+              limits:
+                cpu: '2'
+                memory: 16Gi
+  regrid-ca-pmtiles-merge.yaml: |
+    apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: regrid-ca-pmtiles-merge
+      namespace: armada-jobs
+      labels:
+        k8s-app: regrid-ca-pmtiles-merge
+    spec:
+      completions: 1
+      parallelism: 1
+      backoffLimit: 2
+      ttlSecondsAfterFinished: 10800
+      template:
+        metadata:
+          labels:
+            k8s-app: regrid-ca-pmtiles-merge
+        spec:
+          restartPolicy: Never
+          containers:
+          - name: pmtiles-merge
+            image: ghcr.io/boettiger-lab/datasets:latest
+            imagePullPolicy: Always
+            env:
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: private-parcels-rw
+                  key: AWS_ACCESS_KEY_ID
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: private-parcels-rw
+                  key: AWS_SECRET_ACCESS_KEY
+            - name: AWS_S3_ENDPOINT
+              value: s3.carlboettiger.info
+            - name: AWS_PUBLIC_ENDPOINT
+              value: s3.carlboettiger.info
+            - name: AWS_HTTPS
+              value: 'false'
+            - name: AWS_VIRTUAL_HOSTING
+              value: 'FALSE'
+            - name: TMPDIR
+              value: /tmp
+            - name: BUCKET
+              value: private-parcels-data
+            - name: DATASET
+              value: regrid-ca
+            - name: DUCKDB_MEMORY_LIMIT
+              value: 13GiB
+            volumeMounts:
+            - name: rclone-config
+              mountPath: /root/.config/rclone
+              readOnly: true
+            command:
+            - bash
+            - -c
+            - "set -eo pipefail\nmkdir -p /tmp/parts\nrclone copy nrp:private-parcels-data/regrid-ca/pmtiles-parts/\
+              \ /tmp/parts/\n# Every index must have left its tiles or an .empty marker,\
+              \ and the overview\n# must be there; a merge of what happens to be present\
+              \ would publish a map\n# with holes (#83).\n# Only indexes 0..7 are joined,\
+              \ so leftovers of an earlier run cut\n# into a different number of parts\
+              \ cannot slip in.\nMISSING=0\nPARTS=\"\"\nfor i in $(seq 0 7); do\n  P=/tmp/parts/part-$(printf\
+              \ %05d $i)\n  if [ -f $P.pmtiles ]; then PARTS=\"$PARTS $P.pmtiles\"\n \
+              \ elif [ ! -f $P.empty ]; then echo \"\u2717 missing part $i\"; MISSING=$((MISSING\
+              \ + 1)); fi\ndone\nif [ ! -f /tmp/parts/overview.pmtiles ]; then echo \"\
+              \u2717 missing overview\"; MISSING=$((MISSING + 1)); fi\nif [ \"$MISSING\"\
+              \ -gt 0 ]; then echo \"\u2717 $MISSING of 9 PMTiles inputs missing; not\
+              \ merging.\"; exit 1; fi\n# -pk keeps a merged tile over 500 KB. Without\
+              \ it tile-join drops the tile,\n# features and all, and still exits 0 (#83).\n\
+              tile-join -pk --force -o /tmp/$DATASET.pmtiles /tmp/parts/overview.pmtiles\
+              \ $PARTS\ncng-datasets pmtiles-check /tmp/$DATASET.pmtiles\nrclone copy\
+              \ /tmp/$DATASET.pmtiles nrp:private-parcels-data/\nrclone purge nrp:private-parcels-data/regrid-ca/pmtiles-parts\n"
+            resources:
+              requests:
+                cpu: '4'
+                memory: 16Gi
+                ephemeral-storage: 50Gi
+              limits:
+                cpu: '4'
+                memory: 16Gi
+                ephemeral-storage: 50Gi
+          volumes:
+          - name: rclone-config
+            secret:
+              secretName: rclone-config-private-parcels-rw
+  regrid-ca-pmtiles-overview.yaml: |
+    apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: regrid-ca-pmtiles-overview
+      namespace: armada-jobs
+      labels:
+        k8s-app: regrid-ca-pmtiles-overview
+    spec:
+      completions: 1
+      parallelism: 1
+      backoffLimit: 2
+      ttlSecondsAfterFinished: 10800
+      template:
+        metadata:
+          labels:
+            k8s-app: regrid-ca-pmtiles-overview
+        spec:
+          restartPolicy: Never
+          containers:
+          - name: pmtiles-overview
+            image: ghcr.io/boettiger-lab/datasets:latest
+            imagePullPolicy: Always
+            env:
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: private-parcels-rw
+                  key: AWS_ACCESS_KEY_ID
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: private-parcels-rw
+                  key: AWS_SECRET_ACCESS_KEY
+            - name: AWS_S3_ENDPOINT
+              value: s3.carlboettiger.info
+            - name: AWS_PUBLIC_ENDPOINT
+              value: s3.carlboettiger.info
+            - name: AWS_HTTPS
+              value: 'false'
+            - name: AWS_VIRTUAL_HOSTING
+              value: 'FALSE'
+            - name: TMPDIR
+              value: /tmp
+            - name: BUCKET
+              value: private-parcels-data
+            - name: DATASET
+              value: regrid-ca
+            - name: DUCKDB_MEMORY_LIMIT
+              value: 13GiB
+            volumeMounts:
+            - name: rclone-config
+              mountPath: /root/.config/rclone
+              readOnly: true
+            command:
+            - bash
+            - -c
+            - |
+              set -eo pipefail
+              # The whole dataset, simplified to half a pixel at z6, so the
+              # overview's input and tippecanoe's temporary files stay small (#83).
+              cng-datasets pmtiles-chunk --input s3://private-parcels-data/regrid-ca.parquet --output /tmp/overview.parquet --simplify 0.0006866455078125
+              # TIPPECANOE_MAX_THREADS must be a power of 2; Kubernetes nodes can expose
+              # non-power-of-2 logical CPU counts which triggers an internal assertion
+              # failure "N shards not a power of 2" (felt/tippecanoe#216).
+              # Size from the pod's cgroup CPU quota, not os.cpu_count() (the node's cores),
+              # round down to a power of 2, and cap at 128: at 256+ threads tippecanoe caps
+              # its shards at 745, not a power of 2, and aborts anyway (issue #273).
+              # Must be `export`ed: tippecanoe is a child process and reads this from the
+              # environment, not the shell. A plain assignment is invisible to it, so it
+              # falls back to the raw (non-power-of-2) CPU count and crashes (issue #77).
+              export TIPPECANOE_MAX_THREADS=$(python3 -c "from cng_datasets.raster.cog import _cgroup_cpu_count as c; n=min(c() or 4, 128); print(1<<(n.bit_length()-1))")
+
+              # Raise the soft open-file limit before tippecanoe (issue #154). It opens many
+              # temp files (per-thread x per-tile shards); on high-core nodes os.cpu_count()
+              # reports the node's full core count, so the thread/shard count blows past the
+              # container's default soft nofile limit (often 1024) and aborts with
+              # "Too many open files". `|| true` keeps going if the limit can't be raised.
+              ulimit -n 65536 || true
+              ogr2ogr -wrapdateline -datelineoffset 15 -f GeoJSONSeq /vsistdout/ /tmp/overview.parquet \
+                | tippecanoe -o /tmp/overview.pmtiles -l $DATASET -r1 --coalesce-densest-as-needed --drop-densest-as-needed --force -z 6
+              rclone copyto /tmp/overview.pmtiles nrp:private-parcels-data/regrid-ca/pmtiles-parts/overview.pmtiles
+            resources:
+              requests:
+                cpu: '4'
+                memory: 16Gi
+                ephemeral-storage: 50Gi
+              limits:
+                cpu: '4'
+                memory: 16Gi
+                ephemeral-storage: 50Gi
+          volumes:
+          - name: rclone-config
+            secret:
+              secretName: rclone-config-private-parcels-rw
+  regrid-ca-pmtiles-parts.yaml: |
+    apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: regrid-ca-pmtiles-parts
+      namespace: armada-jobs
+      labels:
+        k8s-app: regrid-ca-pmtiles-parts
+    spec:
+      completions: 8
+      parallelism: 8
+      completionMode: Indexed
+      backoffLimitPerIndex: 2
+      maxFailedIndexes: 1
+      podFailurePolicy:
+        rules:
+        - action: Ignore
+          onPodConditions:
+          - type: DisruptionTarget
+      ttlSecondsAfterFinished: 10800
+      template:
+        metadata:
+          labels:
+            k8s-app: regrid-ca-pmtiles-parts
+        spec:
+          restartPolicy: Never
+          containers:
+          - name: pmtiles-part
+            image: ghcr.io/boettiger-lab/datasets:latest
+            imagePullPolicy: Always
+            env:
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: private-parcels-rw
+                  key: AWS_ACCESS_KEY_ID
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: private-parcels-rw
+                  key: AWS_SECRET_ACCESS_KEY
+            - name: AWS_S3_ENDPOINT
+              value: s3.carlboettiger.info
+            - name: AWS_PUBLIC_ENDPOINT
+              value: s3.carlboettiger.info
+            - name: AWS_HTTPS
+              value: 'false'
+            - name: AWS_VIRTUAL_HOSTING
+              value: 'FALSE'
+            - name: TMPDIR
+              value: /tmp
+            - name: BUCKET
+              value: private-parcels-data
+            - name: DATASET
+              value: regrid-ca
+            - name: DUCKDB_MEMORY_LIMIT
+              value: 13GiB
+            volumeMounts:
+            - name: rclone-config
+              mountPath: /root/.config/rclone
+              readOnly: true
+            command:
+            - bash
+            - -c
+            - |
+              set -eo pipefail
+              PART=part-$(printf %05d $JOB_COMPLETION_INDEX)
+              # Leave no stale marker from an earlier attempt of this index.
+              rclone deletefile nrp:private-parcels-data/regrid-ca/pmtiles-parts/$PART.empty 2>/dev/null || true
+              cng-datasets pmtiles-chunk --input s3://private-parcels-data/regrid-ca.parquet --output /tmp/$PART.parquet \
+                --chunks 8 --index $JOB_COMPLETION_INDEX
+              if [ ! -f /tmp/$PART.parquet ]; then
+                # More chunks than rows: record that this index ran and had nothing to tile.
+                touch /tmp/$PART.empty
+                rclone copyto /tmp/$PART.empty nrp:private-parcels-data/regrid-ca/pmtiles-parts/$PART.empty
+                exit 0
+              fi
+              ogr2ogr -wrapdateline -datelineoffset 15 -f GeoJSONSeq /tmp/$PART.geojsonl /tmp/$PART.parquet
+              rm /tmp/$PART.parquet
+              # TIPPECANOE_MAX_THREADS must be a power of 2; Kubernetes nodes can expose
+              # non-power-of-2 logical CPU counts which triggers an internal assertion
+              # failure "N shards not a power of 2" (felt/tippecanoe#216).
+              # Size from the pod's cgroup CPU quota, not os.cpu_count() (the node's cores),
+              # round down to a power of 2, and cap at 128: at 256+ threads tippecanoe caps
+              # its shards at 745, not a power of 2, and aborts anyway (issue #273).
+              # Must be `export`ed: tippecanoe is a child process and reads this from the
+              # environment, not the shell. A plain assignment is invisible to it, so it
+              # falls back to the raw (non-power-of-2) CPU count and crashes (issue #77).
+              export TIPPECANOE_MAX_THREADS=$(python3 -c "from cng_datasets.raster.cog import _cgroup_cpu_count as c; n=min(c() or 4, 128); print(1<<(n.bit_length()-1))")
+
+              # Raise the soft open-file limit before tippecanoe (issue #154). It opens many
+              # temp files (per-thread x per-tile shards); on high-core nodes os.cpu_count()
+              # reports the node's full core count, so the thread/shard count blows past the
+              # container's default soft nofile limit (often 1024) and aborts with
+              # "Too many open files". `|| true` keeps going if the limit can't be raised.
+              ulimit -n 65536 || true
+              # -r1 and the drop flags match the single-pod job (#319). -Z: the parts build
+              # only the high zooms; the overview pod builds the rest (#83).
+              tippecanoe -o /tmp/$PART.pmtiles -l $DATASET -r1 --coalesce-densest-as-needed --drop-densest-as-needed --force -Z 7 -z 14 /tmp/$PART.geojsonl
+              rclone copyto /tmp/$PART.pmtiles nrp:private-parcels-data/regrid-ca/pmtiles-parts/$PART.pmtiles
+            resources:
+              requests:
+                cpu: '4'
+                memory: 16Gi
+                ephemeral-storage: 50Gi
+              limits:
+                cpu: '4'
+                memory: 16Gi
+                ephemeral-storage: 50Gi
+          volumes:
+          - name: rclone-config
+            secret:
+              secretName: rclone-config-private-parcels-rw
+  regrid-ca-repartition.yaml: |
+    apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: regrid-ca-repartition
+      namespace: armada-jobs
+      labels:
+        k8s-app: regrid-ca-repartition
+    spec:
+      completions: 1
+      parallelism: 1
+      backoffLimit: 1
+      ttlSecondsAfterFinished: 10800
+      template:
+        metadata:
+          labels:
+            k8s-app: regrid-ca-repartition
+        spec:
+          restartPolicy: Never
+          containers:
+          - name: repartition-task
+            image: ghcr.io/boettiger-lab/datasets:latest
+            imagePullPolicy: Always
+            env:
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: private-parcels-rw
+                  key: AWS_ACCESS_KEY_ID
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: private-parcels-rw
+                  key: AWS_SECRET_ACCESS_KEY
+            - name: AWS_S3_ENDPOINT
+              value: s3.carlboettiger.info
+            - name: AWS_PUBLIC_ENDPOINT
+              value: s3.carlboettiger.info
+            - name: AWS_HTTPS
+              value: 'false'
+            - name: AWS_VIRTUAL_HOSTING
+              value: 'FALSE'
+            - name: TMPDIR
+              value: /tmp
+            - name: BUCKET
+              value: private-parcels-data
+            - name: CNG_POD_CPU
+              value: '4'
+            volumeMounts:
+            - name: rclone-config
+              mountPath: /root/.config/rclone
+              readOnly: true
+            command:
+            - bash
+            - -c
+            - |
+              set -e
+              cng-datasets repartition --chunks-dir s3://private-parcels-data/regrid-ca/chunks --output-dir s3://private-parcels-data/regrid-ca/hex --source-parquet s3://private-parcels-data/regrid-ca.parquet --cleanup --memory-limit 27GiB
+            resources:
+              requests:
+                cpu: '4'
+                memory: 32Gi
+                ephemeral-storage: 50Gi
+              limits:
+                cpu: '4'
+                memory: 32Gi
+                ephemeral-storage: 50Gi
+          volumes:
+          - name: rclone-config
+            secret:
+              secretName: rclone-config-private-parcels-rw
+  regrid-ca-setup-bucket.yaml: |
+    apiVersion: batch/v1
+    kind: Job
+    metadata:
+      name: regrid-ca-setup-bucket
+      namespace: armada-jobs
+      labels:
+        k8s-app: regrid-ca-setup-bucket
+    spec:
+      completions: 1
+      parallelism: 1
+      backoffLimit: 2
+      ttlSecondsAfterFinished: 10800
+      template:
+        metadata:
+          labels:
+            k8s-app: regrid-ca-setup-bucket
+        spec:
+          restartPolicy: Never
+          containers:
+          - name: setup-bucket-task
+            image: ghcr.io/boettiger-lab/datasets:latest
+            imagePullPolicy: Always
+            env:
+            - name: AWS_ACCESS_KEY_ID
+              valueFrom:
+                secretKeyRef:
+                  name: private-parcels-rw
+                  key: AWS_ACCESS_KEY_ID
+            - name: AWS_SECRET_ACCESS_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: private-parcels-rw
+                  key: AWS_SECRET_ACCESS_KEY
+            - name: AWS_S3_ENDPOINT
+              value: s3.carlboettiger.info
+            - name: AWS_PUBLIC_ENDPOINT
+              value: s3.carlboettiger.info
+            - name: AWS_HTTPS
+              value: 'false'
+            - name: AWS_VIRTUAL_HOSTING
+              value: 'FALSE'
+            - name: BUCKET
+              value: private-parcels-data
+            volumeMounts:
+            - name: rclone-config
+              mountPath: /root/.config/rclone
+              readOnly: true
+            command:
+            - bash
+            - -c
+            - |
+              set -e
+              echo "Setting up bucket with public access and CORS..."
+              cng-datasets storage setup-bucket \
+                --bucket "${BUCKET}" \
+                --remote nrp \
+                --verify
+
+              echo "Bucket setup complete!"
+            resources:
+              requests:
+                cpu: '1'
+                memory: 2Gi
+              limits:
+                cpu: '1'
+                memory: 2Gi
+          volumes:
+          - name: rclone-config
+            secret:
+              secretName: rclone-config-private-parcels-rw
+kind: ConfigMap
+metadata:
+  name: regrid-ca-yamls
+  namespace: armada-jobs

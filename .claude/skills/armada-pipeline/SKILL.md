@@ -24,7 +24,9 @@ missing slices per 3,780 (~0.1%). See "Closing the retry loop" below; you no lon
 the gap-fill by hand for a raster hex build.
 
 The real reason is that Armada is not bound by the k8s indexed-Job completion cap (~200, an etcd
-pressure limit). Millions of completions are fine. That makes **microslicing** practical, and
+pressure limit). Millions of completions are fine. ⛔ For a vector hex, that means raising
+`--max-completions` yourself: the generator keeps the k8s default of 200 on the Armada backend
+(#1104). That makes **microslicing** practical, and
 microslicing improves four things at once:
 
 | | few large jobs | many small slices |
@@ -263,8 +265,20 @@ credential into a submitted spec.
 
 **Preferred: generate it.** `--backend armada` (or `--backend auto`) on `workflow` /
 `raster-workflow` converts every step as it generates, emitting `armada-<name>-<step>.yaml`
-alongside the k8s manifests. There is no orchestrator; submit each in order, waiting for hex
-before repartition:
+alongside the k8s manifests. cng-datasets emits no orchestrator; **`scripts/armada-run.py`
+is ours**:
+
+```bash
+scripts/armada-run.py catalog/<dataset>/k8s/<name> -c nrp --dry-run   # order + job counts
+scripts/armada-run.py catalog/<dataset>/k8s/<name> -c nrp             # run it
+scripts/armada-run.py catalog/<dataset>/k8s/<name> -c nrp --from hex  # resume after a fix
+```
+
+It runs steps in dependency order (independent ones concurrently), gives each run its own
+job-set suffix so a rerun never mixes with an earlier attempt, decides completion from
+`armadactl watch --exit-if-inactive` counts, submits big files in batches of 500 (Armada then
+paces them by capacity; #1104 found no client-side window beat that), and resubmits failed jobs
+(the generic gap-fill) before stopping. The manual equivalent, for reference only:
 
 ```bash
 armadactl submit catalog/<dataset>/k8s/<name>/armada-<name>-setup-bucket.yaml

@@ -19,9 +19,9 @@ By participating in this project you agree to abide by our
 - **Improve STAC metadata** — schema, categorical encodings, and asset fields.
 - **Documentation** — the site under [`docs/`](docs/) and the top-level guides.
 
-Browse [open issues](https://github.com/boettiger-lab/data-workflows/issues) for
+Browse [open issues](https://github.com/SchmidtDSE/geo-workflows/issues) for
 concrete tasks, or open a
-[Discussion](https://github.com/boettiger-lab/data-workflows/discussions) to
+[Discussion](https://github.com/SchmidtDSE/geo-workflows/discussions) to
 propose an idea or ask a question first.
 
 ## Development setup
@@ -56,9 +56,9 @@ Maintainers will review and may request changes before merging.
 ## Reporting bugs and asking questions
 
 - **Bugs / feature requests:** open a
-  [GitHub Issue](https://github.com/boettiger-lab/data-workflows/issues).
+  [GitHub Issue](https://github.com/SchmidtDSE/geo-workflows/issues).
 - **Questions / ideas:** start a
-  [GitHub Discussion](https://github.com/boettiger-lab/data-workflows/discussions).
+  [GitHub Discussion](https://github.com/SchmidtDSE/geo-workflows/discussions).
 
 ## License
 
