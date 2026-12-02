@@ -107,10 +107,12 @@ MO_CODES = {
                ("Zoning restriction", "zoning rules limiting where or how data centers are built"),
                ("Ban", "a prohibition"),
                ("Curative Amendment", "a Pennsylvania procedure for challenging a zoning ordinance"),
+               ("Ordinance", "a local ordinance regulating data centers"),  # listed in FracTracker's dictionary, undefined there
                ("Other", "other actions")],
     "status": [("Enacted", None), ("active", None), ("Proposed", None), ("pending", None),
                ("In development", None), ("Adopted; not yet effective", None), ("expired", None),
-               ("Failed", None), ("Retracted", None)],
+               ("Failed", None), ("Retracted", None),
+               ("Defeated", None), ("Canceled", None)],
 }
 GEO_LEVELS = [("place", None), ("county", None), ("county_subdivision", None), ("state", None), ("aiannh", None)]
 DC_STATUS_TEXT = {"proposed": "proposed", "pre-proposal": "pre-proposal",
@@ -118,10 +120,11 @@ DC_STATUS_TEXT = {"proposed": "proposed", "pre-proposal": "pre-proposal",
                   "operating": "operating", "expanding": "expanding", "suspended": "suspended",
                   "cancelled": "cancelled"}
 MO_ACTION_TEXT = {"moratorium": "moratoriums", "zoning restriction": "zoning restrictions", "ban": "bans",
-                  "curative amendment": "Pennsylvania curative amendments", "other": "other actions"}
+                  "curative amendment": "Pennsylvania curative amendments", "ordinance": "ordinances", "other": "other actions"}
 MO_STATUS_TEXT = {"enacted": "enacted", "active": "active", "proposed": "proposed", "pending": "pending",
                   "in development": "in development", "adopted; not yet effective": "adopted but not yet effective",
-                  "expired": "expired", "failed": "failed", "retracted": "retracted"}
+                  "expired": "expired", "failed": "failed", "retracted": "retracted",
+                  "defeated": "defeated", "canceled": "canceled"}
 GEO_TEXT = {"state": ("state", "states"), "county": ("county", "counties"),
             "place": ("incorporated place", "incorporated places"),
             "county_subdivision": ("county subdivision", "county subdivisions (townships and New England, New York "
