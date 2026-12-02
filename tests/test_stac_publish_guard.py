@@ -26,7 +26,8 @@ PARQUET = {"href": BASE + "d.parquet", "type": "application/vnd.apache.parquet"}
 def live():
     return {
         "type": "Collection",
-        "links": [{"rel": "self", "href": BASE + "stac-collection.json"},
+        "id": "x/d",
+        "links": [{"rel": "self", "href": BASE + "collection.json"},
                   {"rel": "pmtiles", "href": "./d.pmtiles", "type": "application/vnd.pmtiles"}],
         "stac_extensions": ["https://stac-extensions.github.io/render/v2.0.0/schema.json"],
         "table:columns": [{"name": "a", "type": "string", "description": "A"}],
@@ -147,6 +148,86 @@ class Fallbacks(unittest.TestCase):
         self.assertEqual(list(new["renders"]), ["other-key"])
 
 
+README = {"rel": "describedby", "href": BASE + "README.md", "type": "text/markdown"}
+
+
+AGENTS = {"rel": "agents", "href": "./AGENTS.md", "type": "text/markdown"}
+
+
+class AgentsLink(unittest.TestCase):
+    def test_keeps_live_agents_link(self):
+        lv = live(); lv["links"].append(dict(AGENTS))
+        new = new_from(live())
+        kept, _ = g.guard(new, lv, set())
+        self.assertIn("1 AGENTS.md link", kept)
+        self.assertEqual([l for l in new["links"] if l["rel"] == "agents"], [AGENTS])
+
+    def test_new_agents_link_is_not_doubled(self):
+        lv = live(); lv["links"].append(dict(AGENTS))
+        new = new_from(live()); new["links"].append(dict(AGENTS, href=BASE + "AGENTS.md"))
+        kept, _ = g.guard(new, lv, set())
+        self.assertNotIn("1 AGENTS.md link", kept)
+        self.assertEqual(sum(l["rel"] == "agents" for l in new["links"]), 1)
+
+    def test_catalog_keeps_agents_link(self):
+        lv = {"type": "Catalog", "links": [{"rel": "self", "href": BASE + "catalog.json"}, dict(AGENTS)]}
+        new = {"type": "Catalog", "links": [{"rel": "self", "href": BASE + "catalog.json"}]}
+        kept, _ = g.guard(new, lv, set())
+        self.assertIn("1 AGENTS.md link", kept)
+
+
+class ReadmeLink(unittest.TestCase):
+    def test_keeps_live_readme_link(self):
+        lv = live(); lv["links"].append(dict(README))
+        new = new_from(lv)
+        new["links"] = [l for l in new["links"] if l["rel"] != "describedby"]
+        kept, _ = g.guard(new, lv, set())
+        self.assertIn("1 README link", kept)
+        self.assertEqual([l for l in new["links"] if l["rel"] == "describedby"], [README])
+
+    def test_relative_live_link_counts(self):
+        lv = live(); lv["links"].append(dict(README, href="./README.md"))
+        new = new_from(live())
+        g.guard(new, lv, set())
+        self.assertEqual([l["href"] for l in new["links"] if l["rel"] == "describedby"], ["./README.md"])
+
+    def test_new_readme_link_is_not_doubled(self):
+        lv = live(); lv["links"].append(dict(README, href="./README.md"))
+        new = new_from(live()); new["links"].append(dict(README))
+        kept, _ = g.guard(new, lv, set())
+        self.assertNotIn("1 README link", kept)
+        self.assertEqual(sum(l["rel"] == "describedby" for l in new["links"]), 1)
+
+    def test_foreign_describedby_is_not_kept(self):
+        lv = live()
+        lv["links"] += [{"rel": "describedby", "href": "https://example.org/meta.xml"},
+                        {"rel": "describedby", "href": "https://s3-west.nrp-nautilus.io/public-x/README.md"}]
+        new = new_from(live())
+        g.guard(new, lv, set())
+        self.assertFalse(any(l["rel"] == "describedby" for l in new["links"]))
+
+    def test_foreign_describedby_in_new_does_not_block(self):
+        lv = live(); lv["links"].append(dict(README))
+        new = new_from(live())
+        new["links"].append({"rel": "describedby", "href": "https://docs.google.com/x", "type": "text/html"})
+        g.guard(new, lv, set())
+        self.assertEqual(sum(l["rel"] == "describedby" for l in new["links"]), 2)
+
+    def test_moved_node_keeps_nothing(self):
+        lv = live(); lv["links"].append(dict(README))
+        new = new_from(live())
+        new["links"][0]["href"] = "https://s3-west.nrp-nautilus.io/public-y/d/stac-collection.json"
+        g.guard(new, lv, set())
+        self.assertFalse(any(l["rel"] == "describedby" for l in new["links"]))
+
+    def test_catalog_keeps_readme_link(self):
+        lv = {"type": "Catalog", "links": [{"rel": "self", "href": BASE + "stac-collection.json"},
+                                           dict(README)]}
+        new = {"type": "Catalog", "links": [{"rel": "self", "href": BASE + "stac-collection.json"}]}
+        kept, refused = g.guard(new, lv, set())
+        self.assertEqual((kept, refused), (["1 README link"], []))
+
+
 class Refuses(unittest.TestCase):
     def test_dropping_the_column_dictionary_is_refused_and_file_untouched(self):
         new = new_from(live()); new.pop("table:columns")
@@ -208,6 +289,26 @@ class Cli(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertIn("style-d", out["assets"])
 
+
+
+class Layout(unittest.TestCase):
+    """A new file must be Portolan-shaped: catalog.json / collection.json, path id (#1060)."""
+    N = "https://s3-west.nrp-nautilus.io/"
+
+    def doc(self, type_, id_, key):
+        return {"type": type_, "id": id_, "links": [{"rel": "self", "href": self.N + key}]}
+
+    def test_portolan_file_passes(self):
+        self.assertEqual(g.layout(self.doc("Collection", "tpl/landvote", "public-tpl/landvote/collection.json")), [])
+        self.assertEqual(g.layout(self.doc("Catalog", "tpl", "public-tpl/catalog.json")), [])
+
+    def test_old_name_refused(self):
+        r = g.layout(self.doc("Collection", "tpl/landvote", "public-tpl/landvote/stac-collection.json"))
+        self.assertTrue(r and r[0].startswith("layout:"))
+
+    def test_short_id_refused(self):
+        r = g.layout(self.doc("Collection", "landvote", "public-tpl/landvote/collection.json"))
+        self.assertTrue(r and "tpl/landvote" in r[0])
 
 if __name__ == "__main__":
     unittest.main()

@@ -36,6 +36,9 @@ Static checks (no data; just the STAC JSON):
     unless the style says why in `glen:single_colour_reason` (scripts/default-style.py).
     ADVISORY: a PMTiles collection with no style asset (catalog-wide debt being
     retrofitted from the GLEN app configs, #881)
+  - ADVISORY: a collection with no `sci:citation`, `sci:doi` or `cite-as` link
+    (`citation-missing`), or a DOI with no `sci:citation` text (`citation-text-missing`);
+    apps cite datasets from these fields (#822)
   - a render's `rescale` is in real units: a map app unscales a band that declares a scale or
     offset before TiTiler applies `rescale`. HARD when the range lies outside what the band's
     data type can hold after unscaling (a range in stored units); ADVISORY when it lies far
@@ -59,6 +62,11 @@ Static checks (no data; just the STAC JSON):
   - point datasets: a processing-resolution note in description/processing:notes
   - categorical column completeness (values + inline CODE=Name)  [reuses lint-stac-categorical]
   - PMTiles tile-accurate table:columns                          [reuses lint-stac-pmtiles-fields]
+  - ADVISORY: Portolan metadata that is additive (#761, matched to rashid 0.4.0):
+    stac_version 1.1.0, a Portolan schema URI, the web-map-links extension beside a
+    `rel: pmtiles` link, the `visual` role on PMTiles, a title and description on every
+    asset, file:size + file:checksum on every single-file asset, and on a mirror a
+    `rel: via` text/html link and a top-level `updated`
   - ADVISORY: a title naming one US state whose bbox reaches well outside it, with no
     footprint sentence in the description — a set of whole units is not a state extent
     and a state-shaped title is what a consumer trusts instead of masking (#528)
@@ -203,8 +211,11 @@ def targets_from_yaml(text: str) -> set[tuple[str, str]]:
             continue  # a COG raster (`<name>-cog.tif`, `…-cog-4326.tif`, …) is an asset
                       # of a collection, not a collection itself; the collection is
                       # derived from the dataset's hex/parquet path elsewhere in the YAML
+        # cng-datasets 0.19+ also writes `<dataset>.checksums.json` and the hex plan
+        # `<dataset>/_hex_plan.parquet`; both belong to the dataset's collection.
+        rest = re.sub(r"\.checksums\.json$", "", rest)
         rest = re.sub(r"\.(parquet|pmtiles|gpkg|geojson)$", "", rest)
-        for marker in ("/hex/", "/hex", "/chunks/", "/chunks", "/temp_versions"):
+        for marker in ("/hex/", "/hex", "/chunks/", "/chunks", "/temp_versions", "/_hex_plan"):
             i = rest.find(marker)
             if i >= 0:
                 rest = rest[:i]
@@ -217,13 +228,13 @@ def targets_from_yaml(text: str) -> set[tuple[str, str]]:
 
 def derive_url(bucket: str, dataset: str) -> str:
     """Collection URL from --bucket/--dataset, per the catalog's self-link convention:
-    https://s3-west.nrp-nautilus.io/<bucket>/<dataset>/stac-collection.json
-    A dataset of '' (bucket-level collection) → …/<bucket>/stac-collection.json.
+    https://s3-west.nrp-nautilus.io/<bucket>/<dataset>/collection.json
+    A dataset of '' (bucket-level collection) → …/<bucket>/collection.json (#1060).
     """
     bucket = bucket.strip("/")
     dataset = (dataset or "").strip("/")
     path = f"{bucket}/{dataset}" if dataset else bucket
-    return f"{NRP}/{path}/stac-collection.json"
+    return f"{NRP}/{path}/collection.json"
 
 
 def _collection_exists(url: str) -> bool:
@@ -240,7 +251,7 @@ def resolve_collection_url(bucket: str, dataset: str, exists=_collection_exists)
 
     Many datasets share an enclosing collection rather than carrying their own:
     `public-ncp/invest-peru-2019/carbon-total` is an asset of
-    `public-ncp/invest-peru-2019/stac-collection.json`, and whole buckets such as
+    `public-ncp/invest-peru-2019/collection.json`, and whole buckets such as
     public-carbon keep one collection at the root. So try the dataset, then each parent
     prefix, then the bucket root. Jumping straight to the bucket root skips the
     intermediate collection that actually holds the data (#903).
@@ -396,8 +407,12 @@ def check_license(doc: dict) -> list[Finding]:
     # forbids. Reported as ADVISORY so the special case stays visible in every audit
     # rather than being re-litigated, and so a self-authored note can never be mistaken
     # for verified upstream terms.
+    # A copy of upstream terms published beside the data, next to a link to the publisher's own
+    # page, is a mirror of an upstream grant rather than terms we wrote (rcn-national, #886:
+    # TNC's Box share blocks downloads), so the advisory fires only when no upstream link exists.
+    upstream = any(NRP not in (l.get("href") or "") for l in license_links)
     for l in license_links:
-        if NRP in (l.get("href") or ""):
+        if NRP in (l.get("href") or "") and not upstream:
             out.append(Finding(ADVISORY, "license-terms-self-hosted",
                                 f"the {{'rel':'license'}} link points at our own bucket "
                                 f"({l.get('href')}), so these are terms WE stated, not an "
@@ -492,23 +507,24 @@ def check_nav_links(doc: dict) -> list[Finding]:
                                 f"missing required navigation link rel='{rel}'."))
             continue
         href = got[0].get("href", "")
-        if not href.startswith(("http://", "https://")):
+        # self is absolute; root and parent may be relative (Portolan, #1060), resolved
+        # against self.
+        if not href or (rel == "self" and not href.startswith(("http://", "https://"))):
             out.append(Finding(HARD, f"nav-{rel}-malformed",
                                 f"rel='{rel}' link href is not an absolute URL: {href!r}."))
 
     # root should point at the canonical root catalog
     root = by_rel.get("root")
-    if root and "public-data/stac/catalog.json" not in root[0].get("href", ""):
+    if root and "public-data/stac/catalog.json" not in urllib.parse.urljoin(
+            self_href, root[0].get("href", "")):
         out.append(Finding(ADVISORY, "nav-root-noncanonical",
                             f"rel='root' is {root[0].get('href')!r}; canonical root is "
                             f"{NRP}/public-data/stac/catalog.json."))
 
     # child is optional (leaf collections have none) but must be well-formed if present
     for c in by_rel.get("child", []):
-        if not c.get("href", "").startswith(("http://", "https://")):
-            out.append(Finding(HARD, "nav-child-malformed",
-                                f"a rel='child' link href is not an absolute URL: "
-                                f"{c.get('href')!r}."))
+        if not c.get("href", ""):
+            out.append(Finding(HARD, "nav-child-malformed", "a rel='child' link has no href."))
         if c.get("rel") == "item":
             out.append(Finding(HARD, "nav-child-is-item",
                                 "sub-collections must use rel='child', not 'item' "
@@ -1501,7 +1517,7 @@ NON_DATA_ROLES = {"style", "thumbnail", "metadata", "overview"}
 
 def check_tree(doc: dict, fetch=_fetch_style) -> list[Finding]:
     """Nested catalogs, flat collections (#762, PORTO-CORE-004/014/018): a node with children
-    holds no data assets itself, and a node's `parent` lists it as a child. A parent that
+    holds no data assets itself and is typed Catalog, and a node's `parent` lists it as a child. A parent that
     cannot be read is ADVISORY."""
     out = []
     links = doc.get("links", [])
@@ -1514,6 +1530,10 @@ def check_tree(doc: dict, fetch=_fetch_style) -> list[Finding]:
         out.append(Finding(HARD, "tree-mixed-node",
                            f"node has {len(children)} children and data assets {data[:5]}; move the "
                            f"data into a child collection so grouping nodes are Catalogs (#762)"))
+    elif children and doc.get("type") != "Catalog":
+        out.append(Finding(HARD, "tree-inner-collection",
+                           f"node has {len(children)} children but type {doc.get('type')!r}; a "
+                           f"grouping node is a Catalog (#762, #957): run scripts/to-catalog.py"))
     parent = next((l.get("href") for l in links if l.get("rel") == "parent"), None)
     if parent and me:
         pu = urllib.parse.urljoin(me, parent)
@@ -1554,6 +1574,192 @@ def check_thumbnail(doc: dict) -> list[Finding]:
     return out
 
 
+def check_citation(doc: dict) -> list[Finding]:
+    """Apps cite a dataset from `sci:citation`, then `sci:doi`, then a `cite-as` link (the
+    geo-agent report generator, the Wallacea explorer), and print "no formal citation" when all
+    three are missing (#822). ADVISORY until the backfill is done. A DOI with no `sci:citation`
+    is noted too: doi.org returns the formatted text, so it is a cheap gap to close."""
+    links = doc.get("links", [])
+    cite_as = [l for l in links if l.get("rel") == "cite-as"]
+    if not (doc.get("sci:citation") or doc.get("sci:doi") or cite_as):
+        return [Finding(ADVISORY, "citation-missing",
+                        "no `sci:citation`, `sci:doi` or `cite-as` link: apps cannot cite this "
+                        "dataset. Add the citation in the form its producer asks for (#822).")]
+    if not doc.get("sci:citation"):
+        return [Finding(ADVISORY, "citation-text-missing",
+                        "a DOI or `cite-as` link but no `sci:citation` text; for a DOI, "
+                        "`curl -LH 'Accept: text/x-bibliography; style=apa' https://doi.org/<doi>` "
+                        "gives it (#822).")]
+    return []
+
+
+PORTOLAN_SCHEMA_URI = re.compile(
+    r"^https://schemas\.portolan-sdi\.org/portolan/v\d+\.\d+\.\d+/schema\.json$")
+PORTOLAN_SCHEMA_EXAMPLE = "https://schemas.portolan-sdi.org/portolan/v0.3.0/schema.json"
+WEB_MAP_LINKS_PREFIX = "https://stac-extensions.github.io/web-map-links/"
+
+
+def _is_mirror(doc: dict) -> bool:
+    """rashid's provenance test (rules/provenance.py): a collection with a producer and
+    exactly one host is a mirror unless a producer has the host's name. Anything else
+    is undecidable, and the mirror rules skip it."""
+    providers = [p for p in doc.get("providers") or [] if isinstance(p, dict)]
+    name = lambda p: " ".join(str(p.get("name") or "").split()).casefold()
+    producers = [p for p in providers if "producer" in (p.get("roles") or [])]
+    hosts = [p for p in providers if "host" in (p.get("roles") or [])]
+    if not producers or len(hosts) != 1 or not name(hosts[0]):
+        return False
+    return all(name(p) != name(hosts[0]) for p in producers)
+
+
+PORTOLAN_NAMES = {"Catalog": "catalog.json", "Collection": "collection.json"}
+
+
+def path_id(self_href: str) -> str:
+    """Portolan id (#1060): the node's folder path from the catalog root, with the bucket
+    name minus `public-`. public-tpl/landvote/collection.json -> tpl/landvote."""
+    key = self_href.removeprefix(NRP + "/")
+    return key.rsplit("/", 1)[0].removeprefix("public-") if "/" in key else ""
+
+
+def check_portolan_layout(doc: dict) -> list[Finding]:
+    """Portolan names a node by its type and its id by its folder path (#1060).
+    `self` must be the node's own catalog.json / collection.json on NRP, and `id` its
+    path id. Skipped for the root catalog."""
+    self_href = next((l.get("href", "") for l in doc.get("links", [])
+                      if l.get("rel") == "self"), "")
+    if not self_href.startswith(NRP + "/") or self_href.endswith("/public-data/stac/catalog.json"):
+        return []
+    out = []
+    want = PORTOLAN_NAMES.get(doc.get("type"))
+    if want and not self_href.endswith("/" + want):
+        out.append(Finding(HARD, "portolan-filename",
+                           f"a {doc.get('type')} is published as `{want}` in its own folder; "
+                           f"`self` is {self_href} (#1060)."))
+    elif doc.get("id") != path_id(self_href):
+        out.append(Finding(HARD, "portolan-path-id",
+                           f"id is {doc.get('id')!r}; Portolan's id is the folder path from the "
+                           f"root, {path_id(self_href)!r} (bucket name without `public-`, #1060)."))
+    return out
+
+
+def check_portolan_metadata(doc: dict) -> list[Finding]:
+    """Portolan metadata that is additive and cheap to carry (#761 dry run, rashid 0.4.0).
+    Every finding is ADVISORY until the catalog is backfilled: no collection carries these
+    yet, so HARD would fail every PR. One finding per rule, naming the assets it covers.
+    The rashid rule each mirrors is in the message."""
+    out = []
+    collection = doc.get("type") == "Collection"
+    exts = [e for e in doc.get("stac_extensions") or [] if isinstance(e, str)]
+    links = [l for l in doc.get("links") or [] if isinstance(l, dict)]
+    assets = doc.get("assets") or {}
+
+    if doc.get("stac_version") != "1.1.0":
+        out.append(Finding(ADVISORY, "portolan-stac-version",
+                           f"stac_version is {doc.get('stac_version')!r}; Portolan requires "
+                           f"'1.1.0' (rashid PTL-STR-001)."))
+    if not any(PORTOLAN_SCHEMA_URI.match(e) for e in exts):
+        out.append(Finding(ADVISORY, "portolan-schema-uri",
+                           f"stac_extensions declares no Portolan schema URI; add "
+                           f"{PORTOLAN_SCHEMA_EXAMPLE} (rashid PTL-CNF-001)."))
+    for rel, name, rule in (("describedby", "README.md", "FIL-003"), ("agents", "AGENTS.md", "FIL-002")):
+        if not any(l.get("rel") == rel and l.get("type") == "text/markdown"
+                   and str(l.get("href", "")).rstrip("/").endswith(name) for l in links):
+            out.append(Finding(ADVISORY, f"portolan-{rel}-link",
+                               f'no {{"rel": "{rel}", "href": "./{name}", "type": "text/markdown"}} '
+                               f"link to the {name} beside this file (rashid PTL-{rule}; "
+                               f"skill stac-authoring)."))
+    if not collection:
+        return out
+
+    if (any(l.get("rel") == "pmtiles" for l in links)
+            and not any(e.startswith(WEB_MAP_LINKS_PREFIX) for e in exts)):
+        out.append(Finding(ADVISORY, "portolan-web-map-links",
+                           "a `rel: pmtiles` link without the web-map-links extension in "
+                           "stac_extensions; add https://stac-extensions.github.io/web-map-links/"
+                           "v1.3.0/schema.json (rashid PTL-VIZ-003)."))
+    no_visual = sorted(k for k, a in assets.items()
+                       if is_pmtiles(a) and "visual" not in (a.get("roles") or []))
+    if no_visual:
+        out.append(Finding(ADVISORY, "portolan-pmtiles-visual",
+                           f"PMTiles asset(s) {no_visual} lack the `visual` role "
+                           f"(rashid PTL-AST-009)."))
+    if _is_mirror(doc):
+        if not any(l.get("rel") == "via"
+                   and (l.get("type") or "").split(";")[0].strip() == "text/html"
+                   for l in links):
+            out.append(Finding(ADVISORY, "portolan-via-link",
+                               "a mirror (producer is not the host) with no `rel: via` link of "
+                               "type text/html to the upstream landing page (rashid PTL-PRO-001)."))
+        if not doc.get("updated"):
+            out.append(Finding(ADVISORY, "portolan-updated",
+                               "a mirror with no top-level `updated` (RFC 3339) recording when "
+                               "it was last synced from upstream (rashid PTL-PRO-003)."))
+    untexted = sorted(k for k, a in assets.items()
+                      if not all(isinstance(a.get(f), str) and a[f].strip()
+                                 for f in ("title", "description")))
+    if untexted:
+        out.append(Finding(ADVISORY, "portolan-asset-text",
+                           f"asset(s) {untexted} lack a title or description "
+                           f"(rashid PTL-AST-010)."))
+    # A glob href names many files, so it cannot carry one size or checksum.
+    unfiled = sorted(k for k, a in assets.items()
+                     if "*" not in str(a.get("href") or "")
+                     and not ("file:size" in a and "file:checksum" in a))
+    if unfiled:
+        out.append(Finding(ADVISORY, "portolan-file-metadata",
+                           f"asset(s) {unfiled} lack file:size or file:checksum (a multihash); "
+                           f"best written at build time (rashid PTL-AST-003)."))
+    return out
+
+
+STORAGE_EXT = "https://stac-extensions.github.io/storage/v2.0.0/schema.json"
+NRP_ENDPOINT = "https://s3-west.nrp-nautilus.io"
+
+
+def check_partition_storage(doc: dict) -> list[Finding]:
+    """An `s3://` `partition:glob` declares that its bucket is on NRP, not Amazon S3
+    (Portolan PORTO-FMT-066, #1025). Clients, rashid included, read a bare `s3://` URL as
+    AWS, so the collection carries a Storage v2.0.0 `storage:schemes` entry of type
+    `custom-s3` whose `platform` is the NRP endpoint and whose `bucket` is the glob's.
+    An asset or alternate with an `s3://` href on that bucket names the entry in
+    `storage:refs`."""
+    glob = doc.get("partition:glob")
+    if doc.get("type") != "Collection" or not isinstance(glob, str) or not glob.startswith("s3://"):
+        return []
+    out = []
+    bucket = glob[len("s3://"):].split("/", 1)[0]
+    snippet = (f'"storage:schemes": {{"nrp": {{"type": "custom-s3", "platform": '
+               f'"{NRP_ENDPOINT}", "bucket": "{bucket}"}}}}')
+    if STORAGE_EXT not in (doc.get("stac_extensions") or []):
+        out.append(Finding(HARD, "partition-storage-extension",
+                           f"partition:glob is s3:// but stac_extensions lacks {STORAGE_EXT}."))
+    schemes = doc.get("storage:schemes")
+    schemes = schemes if isinstance(schemes, dict) else {}
+    names = [n for n, e in schemes.items()
+             if isinstance(e, dict) and e.get("type") == "custom-s3" and e.get("bucket") == bucket
+             and str(e.get("platform") or "").rstrip("/") == NRP_ENDPOINT]
+    if not names:
+        out.append(Finding(HARD, "partition-storage-scheme",
+                           f"partition:glob {glob} is read as Amazon S3: no storage:schemes "
+                           f"entry names NRP and bucket {bucket!r}. Add {snippet}."))
+        return out
+    unref = []
+    for key, a in (doc.get("assets") or {}).items():
+        if not isinstance(a, dict):
+            continue
+        alts = a.get("alternate") if isinstance(a.get("alternate"), dict) else {}
+        for where, obj in [(key, a)] + [(f"{key}.alternate.{k}", v) for k, v in alts.items()]:
+            if (isinstance(obj, dict) and str(obj.get("href") or "").startswith(f"s3://{bucket}/")
+                    and not set(obj.get("storage:refs") or []) & set(names)):
+                unref.append(where)
+    if unref:
+        out.append(Finding(HARD, "partition-storage-refs",
+                           f"s3:// href(s) at {sorted(unref)} need \"storage:refs\": "
+                           f'["{names[0]}"].'))
+    return out
+
+
 STATIC_CHECKS = [
     check_license,
     check_nav_links,
@@ -1569,6 +1775,10 @@ STATIC_CHECKS = [
     check_parquet_columns_shape,
     check_pmtiles_link,
     check_thumbnail,
+    check_citation,
+    check_portolan_metadata,
+    check_portolan_layout,
+    check_partition_storage,
     check_tree,
     check_cng_fid,
     check_hex_dup_warning,

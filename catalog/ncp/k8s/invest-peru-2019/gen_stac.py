@@ -202,7 +202,7 @@ Values are densities in megagrams of carbon per hectare (Mg C/ha). To turn them 
 **Provenance.** Land cover and cocoa were read from this catalog's copies (`public-land-cover/cgls-lc100-2019`, `public-commodities/fdap-2025b/cocoa-peru-2024`). The FAO Global Ecological Zones zip was retrieved {GEZ_ACCESS} from the FAO Map Catalog and staged as `raw/fao-gez-2010/gez2010.zip` ({gez['Size']:,} bytes, MD5 {gez['Hashes']['md5']}). Model run with natcap.invest {NATCAP_INVEST} on 2026-11-10."""
 
     return {
-        "stac_version": "1.0.0",
+        "stac_version": "1.1.0",
         "stac_extensions": [
             "https://stac-extensions.github.io/raster/v1.1.0/schema.json",
             "https://stac-extensions.github.io/table/v1.2.0/schema.json",
@@ -274,7 +274,7 @@ HQ_RUN = "2026-11-12"
 HQ_LAYERS = {
     "habitat-quality": {
         "col": "habitat_quality", "vmax": 1.0, "hex_max": 1.0, "title": "Habitat quality",
-        "render": {"colormap_name": "viridis", "rescale": [[0, 1]]},
+        "render": {"colormap_name": "bugn", "rescale": [[0, 1]]},
         "about": ("Habitat quality score from 0 to 1: how suitable the land is as habitat, "
                   "lowered by nearby threats. 0 where the land is not habitat (cropland, "
                   "built-up land, bare ground, snow, water)."),
@@ -385,7 +385,7 @@ Both are relative scores without units. Compare places with them; do not read th
 **Provenance.** Land cover and cocoa were read from this catalog's copies (`public-land-cover/cgls-lc100-2019`, `public-commodities/fdap-2025b/cocoa-peru-2024`). Model run with natcap.invest {NATCAP_INVEST} on {HQ_RUN}."""
 
     return {
-        "stac_version": "1.0.0",
+        "stac_version": "1.1.0",
         "stac_extensions": [
             "https://stac-extensions.github.io/raster/v1.1.0/schema.json",
             "https://stac-extensions.github.io/table/v1.2.0/schema.json",

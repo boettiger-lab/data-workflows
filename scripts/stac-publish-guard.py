@@ -13,6 +13,8 @@ It edits NEW.json in place to KEEP what the new file lacks:
   * style assets (`style` role), `renders`, and the render extension (#881)
   * the `thumbnail` asset, when the new file has none (#889)
   * `rel: pmtiles` links whose file is still a PMTiles asset of the new collection (#890)
+  * the `rel: describedby` link to the node's own README.md, beside its STAC file (#761)
+  * the `rel: agents` link to the node's own AGENTS.md, beside its STAC file (#1057)
 
 and REFUSES (exit 3, NEW.json untouched) when the new file would undo a change:
   * `columns`: the live collection has a `table:columns` dictionary and the new one has none
@@ -23,16 +25,24 @@ and REFUSES (exit 3, NEW.json untouched) when the new file would undo a change:
     as its default. Build a considered default with scripts/default-style.py (skill
     stac-authoring, Step 5b); there is no override.
 
+  * `layout`: the new file is not Portolan-shaped (#1060). It must be the node's own
+    `catalog.json` (a Catalog) or `collection.json` (a Collection), and its `id` the folder
+    path from the root with the bucket name minus `public-` (`public-tpl/landvote/collection.json`
+    has id `tpl/landvote`). Checked from the new file's `self` link, new collections included;
+    there is no override. `stac-collection.json` is no longer written by hand: the old names are
+    generated from the Portolan files for apps that still read them.
+
 A deliberate change of either kind sets STAC_GUARD_ALLOW=columns,keys (or one of them) in the
 job, which records the decision where a reviewer sees it.
 
 A missing or unreadable LIVE.json means a new collection: nothing to keep, nothing refused.
-A NEW.json of type Catalog (a grouping node, #762) keeps nothing: Catalogs carry no assets.
+A NEW.json of type Catalog (a grouping node, #762) keeps only its README and AGENTS.md links:
+Catalogs carry no assets.
 Exit 0 means NEW.json is safe to upload.
 
 In a job (the image has no repo checkout, so fetch it; `curl -f` fails closed):
 
-  curl -fsSL https://raw.githubusercontent.com/boettiger-lab/data-workflows/main/scripts/stac-publish-guard.py -o /tmp/stac-guard/guard.py --create-dirs
+  curl -fsSL https://raw.githubusercontent.com/SchmidtDSE/geo-workflows/main/scripts/stac-publish-guard.py -o /tmp/stac-guard/guard.py --create-dirs
   guard_stac() {  # guard_stac <new.json> <nrp:path>; exits the job if the guard refuses
     case "$2" in *.json) ;; *) return 0 ;; esac
     rclone cat "$2" > /tmp/stac-guard/live.json 2>/dev/null || : > /tmp/stac-guard/live.json
@@ -61,6 +71,17 @@ def _is_pmtiles(asset: dict) -> bool:
     return "pmtiles" in asset.get("type", "")
 
 
+def _own_doc(doc: dict, rel: str, name: str) -> list[dict]:
+    """`rel` links to the file `name` beside the node's own STAC file (Portolan FIL-001/003)."""
+    target = _absolute(doc, name)
+    return [l for l in doc.get("links", []) if l.get("rel") == rel
+            and _absolute(doc, l.get("href")) == target]
+
+
+def _own_readme(doc: dict) -> list[dict]:
+    return _own_doc(doc, "describedby", "README.md")
+
+
 def guard(new: dict, live: dict, allow: set[str]) -> tuple[list[str], list[str]]:
     """Mutates `new`. Returns (kept, refused) human-readable lists."""
     kept, refused = [], []
@@ -78,6 +99,19 @@ def guard(new: dict, live: dict, allow: set[str]) -> tuple[list[str], list[str]]
                            f"key rename, or set STAC_GUARD_ALLOW=keys")
     if refused:
         return kept, refused
+
+    # #761: a generator that writes no README link would drop the one added to the live node
+    if _base(new) and _base(new) == _base(live) and not _own_readme(new):
+        readme = _own_readme(live)[:1]
+        if readme:
+            new.setdefault("links", []).extend(json.loads(json.dumps(readme)))
+            kept.append("1 README link")
+    # #1057: likewise the AGENTS.md link
+    if _base(new) and _base(new) == _base(live) and not _own_doc(new, "agents", "AGENTS.md"):
+        agents = _own_doc(live, "agents", "AGENTS.md")[:1]
+        if agents:
+            new.setdefault("links", []).extend(json.loads(json.dumps(agents)))
+            kept.append("1 AGENTS.md link")
 
     if new.get("type") == "Catalog":  # #762: a Catalog carries no assets or renders to keep
         return kept, refused
@@ -138,6 +172,25 @@ def guard(new: dict, live: dict, allow: set[str]) -> tuple[list[str], list[str]]
     return kept, refused
 
 
+NRP = "https://s3-west.nrp-nautilus.io/"
+PORTOLAN_NAMES = {"Catalog": "catalog.json", "Collection": "collection.json"}
+
+
+def layout(new: dict) -> list[str]:
+    """Refusals for a file that is not Portolan-shaped (#1060)."""
+    me = _base(new)
+    if not me.startswith(NRP) or me.endswith("/public-data/stac/catalog.json"):
+        return []
+    want = PORTOLAN_NAMES.get(new.get("type"))
+    folder, name = me[len(NRP):].rsplit("/", 1) if "/" in me[len(NRP):] else ("", me)
+    if want and name != want:
+        return [f"layout: a {new.get('type')} is published as {folder}/{want}, not {name} (#1060)"]
+    pid = folder.removeprefix("public-")
+    if new.get("id") != pid:
+        return [f"layout: id is {new.get('id')!r}; Portolan's id is the folder path, {pid!r} (#1060)"]
+    return []
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 3:
         print(__doc__, file=sys.stderr)
@@ -145,6 +198,11 @@ def main(argv: list[str]) -> int:
     new_path, live_path = argv[1], argv[2]
     with open(new_path) as f:
         new = json.load(f)  # an unreadable NEW file is a broken job: let it fail loudly
+    bad = layout(new)
+    if bad:
+        for r in bad:
+            print(f"stac-publish-guard: REFUSED {new_path}: {r}", file=sys.stderr)
+        return REFUSE
     try:
         with open(live_path) as f:
             live = json.load(f)

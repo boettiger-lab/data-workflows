@@ -50,3 +50,6 @@ kubectl
 # untracked working space for the missing-species requests.
 # Anchored to top-level only: catalog/iucn/ holds tracked k8s job YAMLs.
 /iucn/
+
+# scripts/armada-run.py run logs
+.armada-run-*.log

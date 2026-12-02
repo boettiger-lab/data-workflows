@@ -93,18 +93,11 @@ controller-less pods.
 Size cpu honestly as well — a 2.4x core over-ask is real waste — but if you must be wrong in one
 direction, be tight on memory.
 
-⚠️ **Do not infer which resource is binding from a small concurrency change**, and read the
-scheduler's own view rather than a pod count:
-
-```bash
-armadactl get queue-report <queue>   # Total allocated resources after scheduling: (cpu=..., memory=...)
-kubectl describe node | grep -A5 'Allocated resources'
-```
-
-We briefly concluded "CPU binds, not memory" because right-sizing 32 Gi → 8 Gi moved concurrency
-only 28 → 31 pods. Both numbers turned out to have been sampled during Armada's lease ramp, which
-later reached 128 pods — so the comparison never supported the claim. A snapshot taken while a
-scheduler is still leasing tells you nothing about a ceiling.
+⚠️ **Do not infer which resource is binding from a small concurrency change.** Read the
+scheduler's own view, never a pod count taken while Armada is still leasing (skill
+`armada-pipeline`, "You cannot measure Armada concurrency with `kubectl`"): right-sizing
+32 Gi → 8 Gi once appeared to move concurrency only 28 → 31, but both counts were taken during
+the ramp, which later reached 128.
 
 ### The profile is bimodal — size for the common case, handle the few
 
@@ -169,7 +162,7 @@ Counterintuitive result: 10,000 small features at 8Gi can be fine, while a singl
 | Counties, districts | 8–10 | Mostly OK at 10; watch outliers |
 | Census tracts, parcels | 10 | Small features |
 | Points | 10 | Each point → one cell; coarser = aggregation |
-| Lines | 8 | Buffered by H3 circumradius; default 8 auto-detected |
+| Lines | 8 | Every cell the line passes through (0.8.1+); default 8 auto-detected |
 
 #### ⭐ H3 resolution & parent convention (join compatibility — pick native res AND parents deliberately)
 
@@ -205,8 +198,8 @@ empty joins). So encode the joins into the data, don't hope the model derives th
 | Param | Default | When to change |
 |---|---|---|
 | `--h3-resolution` | 10 | Lower (8, 6) for large polygons. Halving res ≈ 6× fewer cells. |
-| `--hex-memory` | 8Gi | Tune from OOM signals. Start low. |
-| `--max-completions` | 200 | Number of hex chunks. With armada: set to feature count for chunk-size 1. The old silent 200k-feature cap (data-workflows #494) is gone: chunk size now grows to fit `max-completions` (datasets#144), an unreadable source fails generation instead of fabricating a count (#235), and by default a post-convert `plan` step sizes chunks by estimated H3 cells (`--cells-per-chunk`, default 5M; #124). `--chunk-size N` fixes features per chunk instead (few huge features → small N; #237) and is raised, with a warning, if it would exceed `--max-completions`. `--expect-features N` fails convert on a count mismatch. **Always** confirm coverage post-build: `COUNT(DISTINCT _cng_fid)` on the hex must equal the flat parquet's feature count (not just that h0 partitions exist). |
+| `--hex-memory` | 8Gi | Tune from OOM signals. Start low. Smaller chunks (more `--max-completions`) are the first lever, before more memory: a small request places on far more nodes. Measure a probe of a few chunks before a big fan-out. |
+| `--max-completions` | 200 | Number of hex chunks. **200 is the k8s backend's cap only; with Armada never leave it at 200** (the generator keeps the default and packs everything into 200 fat chunks, #1104). With armada: at least feature count / 1000, or feature count for chunk-size 1. The old silent 200k-feature cap (data-workflows #494) is gone: chunk size now grows to fit `max-completions` (datasets#144), an unreadable source fails generation instead of fabricating a count (#235), and by default a post-convert `plan` step sizes chunks by estimated H3 cells (`--cells-per-chunk`, default 5M; #124). `--chunk-size N` fixes features per chunk instead (few huge features → small N; #237) and is raised, with a warning, if it would exceed `--max-completions`. `--expect-features N` fails convert on a count mismatch. **Always** confirm coverage post-build: `COUNT(DISTINCT _cng_fid)` on the hex must equal the flat parquet's feature count (not just that h0 partitions exist). |
 | `--max-parallelism` | 50 | k8s only — capped by pod quota. Unused with armada. |
 | `--parent-resolutions` | "9,8,0" | Use `"0"` when `--h3-resolution 8` (9/8 would duplicate target). |
 | `--hex-retries` / `--max-failed-indexes` | 2 / 1 | Emitted as `backoffLimitPerIndex` / `maxFailedIndexes` (datasets#201). |

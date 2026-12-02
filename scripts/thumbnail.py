@@ -1,17 +1,19 @@
 #!/usr/bin/env python3
 """Render a collection's thumbnail from its default style or render (#889, PORTO-CORE-067).
 
-    scripts/thumbnail.py <collection-url> --out DIR [--size 512]
+    scripts/thumbnail.py <collection-url> --out DIR [--size 512] [--bbox W,S,E,N]
 
-Writes DIR/<bucket>/<path>/thumbnail.png and DIR/<bucket>/<path>/stac-collection.json, the
-collection with a `thumbnail` asset (role `thumbnail`, image/png) pointing at it. A collection
-file not named stac-collection.json gets <stem>-thumbnail.png, so neighbours do not collide. Publish both
+Writes DIR/<bucket>/<path>/thumbnail.png and DIR/<bucket>/<path>/collection.json, the
+collection with a `thumbnail` asset (role `thumbnail`, image/png) pointing at it. An old-style
+file sharing its folder (`<name>-stac-collection.json`) gets <stem>-thumbnail.png, so
+neighbours do not collide. Publish both
 with the usual guard (AGENTS.md Step 5); the guard keeps a live thumbnail the new file lacks.
 
 What it draws, in order of preference:
   * PMTiles: the collection's first default style (by asset key), drawn by MapLibre GL JS in
     headless Chromium (Playwright) over the collection's bounding box, or a crop at the
-    tiles' minimum zoom when the box would fit below it. Symbol layers are
+    tiles' minimum zoom when the box would fit below it, or over --bbox when the features are
+    too small to see at the collection's scale. Symbol layers are
     dropped, so a thumbnail needs no glyphs or sprites.
   * COG: the collection's first render whose asset is a GeoTIFF (the newest year, for a series
     of renders keyed by year), drawn by TiTiler's
@@ -38,7 +40,7 @@ TITILER = os.environ.get("TITILER_URL", "https://titiler.nrp-nautilus.io")
 MAPLIBRE = "https://unpkg.com/maplibre-gl@5.23.0/dist"
 PMTILES = "https://unpkg.com/pmtiles@3.2.1/dist/pmtiles.js"
 BACKGROUND = "#f4f4f2"
-UA = {"User-Agent": "data-workflows-thumbnail"}
+UA = {"User-Agent": "geo-workflows-thumbnail"}
 
 
 def fetch(url: str) -> bytes:
@@ -60,16 +62,16 @@ def absolute(base: str, href: str) -> str:
 
 
 def thumb_name(collection_url: str) -> str:
-    """thumbnail.png beside stac-collection.json; <stem>-thumbnail.png beside any other collection
+    """thumbnail.png beside a node's own file; <stem>-thumbnail.png beside any other collection
     file, so collections sharing a directory (public-cpad) do not overwrite each other's."""
     name = urllib.parse.urlparse(collection_url).path.rsplit("/", 1)[-1]
-    if name == "stac-collection.json":
+    if name in ("collection.json", "catalog.json", "stac-collection.json"):
         return "thumbnail.png"
     return name.removesuffix(".json").removesuffix("-stac-collection").removesuffix("-stac") + "-thumbnail.png"
 
 
 def coll_path(url: str) -> str:
-    """public-x/a/b/stac-collection.json from any https URL of the collection."""
+    """public-x/a/b/collection.json from any https URL of the collection."""
     return urllib.parse.urlparse(url).path.lstrip("/")
 
 
@@ -226,7 +228,8 @@ def render_pmtiles(style: dict, bounds: list[float], w: int, h: int, min_zoom: i
 
 # ---------------------------------------------------------------------------- main
 
-def thumbnail(url: str, size: int, fresh: bool = False) -> tuple[dict, bytes, str] | None:
+def thumbnail(url: str, size: int, fresh: bool = False,
+              view: list[float] | None = None) -> tuple[dict, bytes, str] | None:
     doc = json.loads(fetch(url))
     base = self_href(doc, url)
     st = default_style(doc)
@@ -237,9 +240,11 @@ def thumbnail(url: str, size: int, fresh: bool = False) -> tuple[dict, bytes, st
         tiles = next((src["url"][len("pmtiles://"):] for src in style.get("sources", {}).values()
                       if str(src.get("url", "")).startswith("pmtiles://")), None)
         head = pmtiles_header(tiles) if tiles else None
-        png = render_pmtiles(style, bbox(doc, head and head[0]), size, round(size * 3 / 4),
-                             min_zoom=head[1] if head else 0)
+        png = render_pmtiles(style, view or bbox(doc, head and head[0]), size, round(size * 3 / 4),
+                             min_zoom=0 if view else (head[1] if head else 0))
         how = f"default style {key}"
+        if view:
+            how += f", over a part of its extent ({', '.join(f'{v:g}' for v in view)})"
     else:
         cr = cog_render(doc)
         if not cr:
@@ -265,8 +270,13 @@ def main() -> int:
     ap.add_argument("--size", type=int, default=512)
     ap.add_argument("--fresh", action="store_true",
                     help="bypass TiTiler's URL cache, after a COG was rewritten in place")
+    ap.add_argument("--bbox", help="W,S,E,N: draw this part of the extent instead of all of it, for "
+                    "features too small to see at the collection's scale (building footprints)")
     a = ap.parse_args()
-    r = thumbnail(a.url, a.size, a.fresh)
+    view = [float(v) for v in a.bbox.split(",")] if a.bbox else None
+    if view and len(view) != 4:
+        ap.error("--bbox takes W,S,E,N")
+    r = thumbnail(a.url, a.size, a.fresh, view)
     if r is None:
         print(f"{a.url}: no default style or COG render; no thumbnail")
         return 2

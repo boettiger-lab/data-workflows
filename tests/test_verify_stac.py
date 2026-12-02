@@ -634,6 +634,12 @@ class SelfHostedLicenseTerms(unittest.TestCase):
         self.assertEqual([x.code for x in f], ["license-terms-self-hosted"])
         self.assertEqual(f[0].severity, vs.ADVISORY)
 
+    def test_copy_beside_upstream_link_is_silent(self):
+        # #886: a published copy of the publisher's terms, alongside the publisher's own link.
+        d = self._doc(f"{self.NRP}/public-x/d/terms.png")
+        d["links"].append({"rel": "license", "href": "https://tnc.app.box.com/s/x"})
+        self.assertEqual(vs.check_license(d), [])
+
     def test_upstream_terms_link_is_silent(self):
         # The ordinary case: terms hosted by the publisher. No finding at all.
         self.assertEqual(vs.check_license(self._doc("https://example.gov/terms")), [])
@@ -721,21 +727,21 @@ class ResolveCollectionUrl(unittest.TestCase):
         return vs.resolve_collection_url("public-ncp", dataset, exists=lambda u: u in live)
 
     def test_own_collection_wins(self):
-        live = {f"{U}/a/b/stac-collection.json", f"{U}/a/stac-collection.json"}
-        self.assertEqual(self.resolve("a/b", live), f"{U}/a/b/stac-collection.json")
+        live = {f"{U}/a/b/collection.json", f"{U}/a/collection.json"}
+        self.assertEqual(self.resolve("a/b", live), f"{U}/a/b/collection.json")
 
     def test_parent_before_bucket_root(self):
         # carbon-total is an asset of invest-peru-2019, not of the bucket collection.
-        live = {f"{U}/invest-peru-2019/stac-collection.json", f"{U}/stac-collection.json"}
+        live = {f"{U}/invest-peru-2019/collection.json", f"{U}/collection.json"}
         self.assertEqual(self.resolve("invest-peru-2019/carbon-total", live),
-                         f"{U}/invest-peru-2019/stac-collection.json")
+                         f"{U}/invest-peru-2019/collection.json")
 
     def test_bucket_root_last(self):
-        live = {f"{U}/stac-collection.json"}
-        self.assertEqual(self.resolve("a/b/c", live), f"{U}/stac-collection.json")
+        live = {f"{U}/collection.json"}
+        self.assertEqual(self.resolve("a/b/c", live), f"{U}/collection.json")
 
     def test_nothing_published_keeps_dataset_url(self):
-        self.assertEqual(self.resolve("a/b", set()), f"{U}/a/b/stac-collection.json")
+        self.assertEqual(self.resolve("a/b", set()), f"{U}/a/b/collection.json")
 
 
 class TargetsFromYaml(unittest.TestCase):
@@ -748,6 +754,19 @@ class TargetsFromYaml(unittest.TestCase):
         self.assertEqual(vs.targets_from_yaml(text), {
             ("public-ncp", "invest-peru-2019/carbon-total"),
             ("public-ncp", "invest-peru-2019/habitat-quality"),
+        })
+
+    def test_checksums_and_hex_plan_belong_to_the_dataset(self):
+        # cng-datasets 0.19+ plan and checksums manifests (#728)
+        text = (
+            "cng-datasets vector-plan --input s3://public-rivers/american-rivers/wse.parquet "
+            "--output s3://public-rivers/american-rivers/wse/_hex_plan.parquet\n"
+            "cng-datasets checksums s3://public-census/census-2025/roads.parquet "
+            "--output s3://public-census/census-2025/roads.checksums.json\n"
+        )
+        self.assertEqual(vs.targets_from_yaml(text), {
+            ("public-rivers", "american-rivers/wse"),
+            ("public-census", "census-2025/roads"),
         })
 
 
@@ -1141,6 +1160,17 @@ class TestTree(unittest.TestCase):
         d["links"].append({"rel": "child", "href": "./c/stac-collection.json"})
         self.assertEqual(self.codes(d, self.parent("./x/stac-collection.json")), {"tree-mixed-node": vs.HARD})
 
+    def test_grouping_node_typed_collection(self):  # #957: public-datacenters, public-pesticides
+        d = self.doc()
+        d["links"].append({"rel": "child", "href": "./c/stac-collection.json"})
+        self.assertEqual(self.codes(d, self.parent("./x/stac-collection.json")),
+                         {"tree-inner-collection": vs.HARD})
+
+    def test_grouping_catalog_passes(self):
+        d = self.doc(type="Catalog")
+        d["links"].append({"rel": "child", "href": "./c/stac-collection.json"})
+        self.assertEqual(self.codes(d, self.parent("./x/stac-collection.json")), {})
+
 
 class TestRenderRange(unittest.TestCase):
     """A continuous render's rescale should cover where the data is (#881)."""
@@ -1389,3 +1419,184 @@ class PmtilesLink(unittest.TestCase):
     def test_wrong_link_type_is_hard(self):
         link = {"rel": "pmtiles", "href": TILES_HREF, "type": "application/octet-stream"}
         self.assertEqual(self.codes(self.doc([link])), {"pmtiles-link-type": vs.HARD})
+
+
+class TestCitation(unittest.TestCase):
+    """Apps cite a dataset from sci:citation, sci:doi or a cite-as link (#822)."""
+
+    def codes(self, **kw):
+        return [(f.severity, f.code) for f in vs.check_citation({"links": [], **kw})]
+
+    def test_nothing_is_advisory(self):
+        self.assertEqual(self.codes(), [(vs.ADVISORY, "citation-missing")])
+
+    def test_doi_without_text(self):
+        self.assertEqual(self.codes(**{"sci:doi": "10.1/x"}), [(vs.ADVISORY, "citation-text-missing")])
+
+    def test_cite_as_without_text(self):
+        d = {"links": [{"rel": "cite-as", "href": "https://doi.org/10.1/x"}]}
+        self.assertEqual([f.code for f in vs.check_citation(d)], ["citation-text-missing"])
+
+    def test_citation_text_passes(self):
+        self.assertEqual(self.codes(**{"sci:citation": "A. 2020. Data."}), [])
+
+
+class TestPortolanMetadata(unittest.TestCase):
+    SCHEMA = "https://schemas.portolan-sdi.org/portolan/v0.3.0/schema.json"
+    WML = "https://stac-extensions.github.io/web-map-links/v1.3.0/schema.json"
+    MIRROR = [{"name": "US Census Bureau", "roles": ["producer", "licensor"]},
+              {"name": "Boettiger Lab", "roles": ["host", "processor"]}]
+
+    def clean(self, **over):
+        d = {"type": "Collection", "stac_version": "1.1.0",
+             "stac_extensions": [self.SCHEMA, self.WML], "providers": self.MIRROR,
+             "updated": "2026-11-18T00:00:00Z",
+             "links": [{"rel": "via", "href": "https://example.org/", "type": "text/html"},
+                       {"rel": "describedby", "href": "./README.md", "type": "text/markdown"},
+                       {"rel": "agents", "href": "./AGENTS.md", "type": "text/markdown"},
+                       {"rel": "pmtiles", "href": "d.pmtiles", "type": "application/vnd.pmtiles"}],
+             "assets": {
+                 "d-pmtiles": {"href": "d.pmtiles", "type": "application/vnd.pmtiles",
+                               "roles": ["visual"], "title": "T", "description": "D",
+                               "file:size": 1, "file:checksum": "1220ab"},
+                 "d-hex": {"href": "d/hex/h0=*/data_0.parquet", "roles": ["data"],
+                           "title": "T", "description": "D"}}}
+        d.update(over)
+        return d
+
+    def codes(self, doc):
+        return {f.code: f.severity for f in vs.check_portolan_metadata(doc)}
+
+    def test_compliant_collection_is_clean(self):
+        self.assertEqual(self.codes(self.clean()), {})
+
+    def test_every_gap_is_advisory(self):
+        doc = self.clean(stac_version="1.0.0", stac_extensions=[], updated=None)
+        doc["links"] = [l for l in doc["links"] if l["rel"] != "via"]
+        a = doc["assets"]["d-pmtiles"]
+        a["roles"] = ["data"]
+        del a["description"], a["file:checksum"]
+        self.assertEqual(self.codes(doc), {
+            "portolan-stac-version": vs.ADVISORY, "portolan-schema-uri": vs.ADVISORY,
+            "portolan-web-map-links": vs.ADVISORY, "portolan-pmtiles-visual": vs.ADVISORY,
+            "portolan-via-link": vs.ADVISORY, "portolan-updated": vs.ADVISORY,
+            "portolan-asset-text": vs.ADVISORY, "portolan-file-metadata": vs.ADVISORY})
+
+    def test_glob_asset_needs_no_file_metadata(self):
+        # the hex asset in clean() has a glob href and no file:* fields
+        self.assertNotIn("portolan-file-metadata", self.codes(self.clean()))
+
+    def test_via_and_updated_only_for_mirrors(self):
+        own = [{"name": "Boettiger Lab", "roles": ["producer", "host"]}]
+        doc = self.clean(providers=own, updated=None)
+        doc["links"] = [l for l in doc["links"] if l["rel"] != "via"]
+        self.assertEqual(self.codes(doc), {})
+        # undecidable provenance (no host) is skipped, as rashid does
+        self.assertEqual(self.codes(self.clean(providers=self.MIRROR[:1], updated=None)), {})
+
+    def test_via_link_must_be_html(self):
+        doc = self.clean()
+        doc["links"][0]["type"] = "application/json"
+        self.assertEqual(self.codes(doc), {"portolan-via-link": vs.ADVISORY})
+
+    def test_catalog_gets_only_version_and_schema(self):
+        self.assertEqual(self.codes({"type": "Catalog", "stac_version": "1.0.0", "links": []}),
+                         {"portolan-stac-version": vs.ADVISORY,
+                          "portolan-schema-uri": vs.ADVISORY,
+                          "portolan-describedby-link": vs.ADVISORY,
+                          "portolan-agents-link": vs.ADVISORY})
+
+    def test_readme_and_agents_links(self):
+        doc = self.clean()
+        doc["links"] = [l for l in doc["links"] if l["rel"] not in ("describedby", "agents")]
+        doc["links"].append({"rel": "describedby", "href": "https://example.org/meta.xml",
+                             "type": "text/html"})
+        self.assertEqual(self.codes(doc), {"portolan-describedby-link": vs.ADVISORY,
+                                           "portolan-agents-link": vs.ADVISORY})
+
+
+class TestPartitionStorage(unittest.TestCase):
+    """#1025: an s3:// partition:glob names its NRP bucket in storage:schemes."""
+
+    def doc(self, **over):
+        d = {"type": "Collection",
+             "stac_extensions": [vs.STORAGE_EXT],
+             "partition:glob": "s3://public-x/d/hex/h0=*/data_0.parquet",
+             "storage:schemes": {"nrp": {"type": "custom-s3", "platform": vs.NRP_ENDPOINT,
+                                         "bucket": "public-x"}},
+             "assets": {"d-hex": {"href": "https://s3-west.nrp-nautilus.io/public-x/d/hex/"
+                                          "h0=*/data_0.parquet"}}}
+        d.update(over)
+        return d
+
+    def codes(self, doc):
+        return {f.code: f.severity for f in vs.check_partition_storage(doc)}
+
+    def test_declared_glob_is_clean(self):
+        self.assertEqual(self.codes(self.doc()), {})
+
+    def test_no_glob_is_not_checked(self):
+        doc = self.doc()
+        del doc["partition:glob"], doc["storage:schemes"]
+        doc["stac_extensions"] = []
+        self.assertEqual(self.codes(doc), {})
+
+    def test_undeclared_glob_fails(self):
+        self.assertEqual(self.codes(self.doc(stac_extensions=[], **{"storage:schemes": {}})),
+                         {"partition-storage-extension": vs.HARD,
+                          "partition-storage-scheme": vs.HARD})
+
+    def test_scheme_must_name_nrp_and_the_bucket(self):
+        for entry in ({"type": "aws-s3", "platform": "https://s3.amazonaws.com", "bucket": "public-x"},
+                      {"type": "custom-s3", "platform": vs.NRP_ENDPOINT, "bucket": "public-y"},
+                      {"type": "custom-s3", "platform": "https://example.org", "bucket": "public-x"}):
+            self.assertEqual(self.codes(self.doc(**{"storage:schemes": {"nrp": entry}})),
+                             {"partition-storage-scheme": vs.HARD}, entry)
+
+    def test_s3_hrefs_need_refs(self):
+        doc = self.doc()
+        doc["assets"]["d-parquet"] = {
+            "href": "https://s3-west.nrp-nautilus.io/public-x/d.parquet",
+            "alternate": {"s3": {"href": "s3://public-x/d.parquet"}}}
+        self.assertEqual(self.codes(doc), {"partition-storage-refs": vs.HARD})
+        doc["assets"]["d-parquet"]["alternate"]["s3"]["storage:refs"] = ["nrp"]
+        self.assertEqual(self.codes(doc), {})
+
+
+class PortolanLayout(unittest.TestCase):
+    """A node is catalog.json / collection.json and its id is its folder path (#1060)."""
+
+    N = "https://s3-west.nrp-nautilus.io"
+
+    def codes(self, type_, id_, self_href):
+        doc = {"type": type_, "id": id_, "links": [{"rel": "self", "href": self_href}]}
+        return {f.code: f.severity for f in vs.check_portolan_layout(doc)}
+
+    def test_path_ids(self):
+        self.assertEqual(self.codes("Collection", "tpl/landvote",
+                                    f"{self.N}/public-tpl/landvote/collection.json"), {})
+        self.assertEqual(self.codes("Catalog", "tpl", f"{self.N}/public-tpl/catalog.json"), {})
+        self.assertEqual(self.codes("Collection", "barred-owl",
+                                    f"{self.N}/public-barred-owl/collection.json"), {})
+
+    def test_short_id_refused(self):
+        self.assertEqual(self.codes("Collection", "landvote",
+                                    f"{self.N}/public-tpl/landvote/collection.json"),
+                         {"portolan-path-id": vs.HARD})
+
+    def test_old_filename_refused(self):
+        self.assertEqual(self.codes("Collection", "landvote",
+                                    f"{self.N}/public-tpl/landvote/stac-collection.json"),
+                         {"portolan-filename": vs.HARD})
+        self.assertEqual(self.codes("Catalog", "tpl", f"{self.N}/public-tpl/collection.json"),
+                         {"portolan-filename": vs.HARD})
+
+    def test_root_skipped(self):
+        self.assertEqual(self.codes("Catalog", "boettiger-lab",
+                                    f"{self.N}/public-data/stac/catalog.json"), {})
+
+    def test_relative_structural_links_accepted(self):
+        doc = {"links": [{"rel": "self", "href": f"{self.N}/public-tpl/landvote/collection.json"},
+                         {"rel": "root", "href": f"{self.N}/public-data/stac/catalog.json"},
+                         {"rel": "parent", "href": "../catalog.json"}]}
+        self.assertEqual([f.code for f in vs.check_nav_links(doc)], [])

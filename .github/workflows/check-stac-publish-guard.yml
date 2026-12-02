@@ -1,6 +1,6 @@
 name: STAC publish guard
 
-# A catalog job that uploads a stac-collection.json must run scripts/stac-publish-guard.py,
+# A catalog job that uploads a STAC node (collection.json, catalog.json) must run scripts/stac-publish-guard.py,
 # or declare why it does not need to (#890).
 #
 # Ratchets rather than blocking on history: only the catalog files this PR touches are

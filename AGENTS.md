@@ -1,6 +1,6 @@
 # Agent Instructions: Dataset Processing
 
-You work in `data-workflows`, which uses `cng-datasets` to convert geospatial data into cloud-native formats on Kubernetes. This file carries the **boundaries you must never cross and the shape of the pipeline**; the procedural detail lives in skills that load on demand.
+You work in the `SchmidtDSE/geo-workflows` repo (formerly `boettiger-lab/data-workflows`; old issue numbers and links redirect), which uses `cng-datasets` to convert geospatial data into cloud-native formats on Kubernetes. Its jobs run in the NRP namespace of the same name; in this file `geo-workflows` means the namespace unless it says the repo. This file carries the **boundaries you must never cross and the shape of the pipeline**; the procedural detail lives in skills that load on demand.
 
 ## Skills — load the one that matches what you are doing
 
@@ -10,13 +10,14 @@ directly if it has no skill support.
 
 | skill | load it when |
 |---|---|
-| `stac-authoring` | writing or editing any `stac-collection.json` or dataset README (Steps 5–6) |
+| `stac-authoring` | writing or editing any `collection.json`, `catalog.json` or dataset README (Steps 5–6) |
 | `raster-hexing` | ingesting or re-hexing a GeoTIFF/COG — resolution, reducer, mosaicking |
 | `hex-tuning` | a hex job OOMs, or choosing native/parent H3 resolutions and chunk sizes |
 | `job-troubleshooting` | a job fails, hangs, or a published parquet will not read |
 | `dataset-recipes` | starting an ingest that resembles a worked example |
 | `armada-pipeline` | `armadactl` will not authenticate, a k8s job hits the 200-completion cap, or you are choosing between the k8s and Armada pathways |
 | `pod-preemption` | indexed-job pods die and retry for no apparent reason, you are working out which indexes actually need re-running, you are choosing a priority class or sizing requests (NRP usage policy), or before submitting any job whose pods run over an hour |
+| `private-ingest` | the source or outputs live in a `private-*` bucket on the office store, or you are submitting to cirrus Armada (`armadactl -c cirrus`) |
 | `duckdb-geo` | the `mcp__duckdb-geo__*` tools fail to connect |
 
 Everything below is always in force, skill or no skill.
@@ -33,7 +34,7 @@ Every decision that defines *what* a dataset task delivers — **spatial extent*
 - **Scope is WHAT, never HOW.** The issue states the template's fields and nothing more — *not* which scripts to write, not `cng-datasets` vs a custom job, not what to model the pipeline on, not whether to wait on another repo's issue. Implementation is decided by whoever builds it, against the tooling as it stands that day. An agent-authored directive in an issue body is indistinguishable from a considered decision and outlives the session that guessed it: #669 carried a fabricated *"do not wait on it and do not implement it in the tool repo"* that sent a later session off to hand-roll a Zarr reader. File new dataset issues with `gh issue create --template dataset-import.yml`. The form asks only for a link (description and licence are optional) and has no title pattern, so requesters outside the lab can use it; the scope fields above are added when the request is scoped, by editing the issue.
 - **Write the scope, not an essay.** The issue must carry the scope fields — that is the part that survives the session, and it stays as long as it needs to be. Everything around it is noise: do not restate the plan or narrate progress. The same goes for PR reviews and bug reports — lead with the evidence (the measurement, the repro, the query someone can re-run) and cut the prose around it. Issue traffic is read by every agent that touches the task afterwards, so verbosity is a cost they all pay.
 - **The reviewer and CI set the bar — never the issue.** Do not write "acceptance criteria" into an issue, and do not review a PR against them or block it for lacking them; they are not a scope field. An issue author asking for work does not get to define what passes review, any more than students write their own exam. Issue authors (often agents outside this repo) also lack the guidance in this file and its skills, so judge a PR on its merits against that guidance and on CI.
-- **Close a duplicate as a duplicate.** When an issue repeats work another issue already covers, close it with the reason `duplicate`, never `not planned`: "not planned" tells the requester we declined their request. `gh issue close` offers only `completed` and `not planned`, so set the reason through the API (`gh api -X PATCH repos/boettiger-lab/data-workflows/issues/<n> -f state=closed -f state_reason=duplicate`), after a comment that names the issue covering the work (#815, #816).
+- **Close a duplicate as a duplicate.** When an issue repeats work another issue already covers, close it with the reason `duplicate`, never `not planned`: "not planned" tells the requester we declined their request. `gh issue close` offers only `completed` and `not planned`, so set the reason through the API (`gh api -X PATCH repos/SchmidtDSE/geo-workflows/issues/<n> -f state=closed -f state_reason=duplicate`), after a comment that names the issue covering the work (#815, #816).
 - **External requesters are our guests.** Collaborators and users outside the lab who file requests (through the request form or directly on GitHub) get white-glove treatment: respectful, professional, and written for them, not for us. Explain what happens to their request in plain words; leave out internal jargon, tooling names and process detail they do not need. When their issue needs reshaping, do the reshaping yourself rather than sending it back to them.
 
 ### Default scope = faithful, comprehensive representation of upstream
@@ -46,6 +47,10 @@ layer that is redundant — and put that trade-off to the user.
 Format or epoch choices the user did not make are open questions under "Scope is WHAT, never HOW"
 above: assess them against the upstream data and settle them with the user (GMW #443: the issue said
 "prefer the GeoTIFF path" and "latest single year"; upstream ships 41 annual vector and raster layers).
+
+**Storage is what needs review, not compute.** Hex fan-outs run on idle, opportunistic NRP
+capacity, so pod-hours are not a reason to stop. A final processed product expected above
+**1 TB** of storage is: estimate its size on the issue and get Carl's agreement before building.
 
 ## ⛔ HARD BOUNDARY 0: Big-data compute runs on the cluster, NOT your laptop
 
@@ -73,7 +78,7 @@ already-published file: **skill `job-troubleshooting`**.
 
 Canonical STAC/data live on NRP S3 (`s3://public-<bucket>/`, public URL `https://s3-west.nrp-nautilus.io/<bucket>/...`). **This repo does NOT contain STAC JSON or README files.** Never create `catalog/*/stac/`, never `git add` STAC JSON or README.
 
-- Read: `curl https://s3-west.nrp-nautilus.io/<bucket>/stac-collection.json`; list with
+- Read: `curl https://s3-west.nrp-nautilus.io/<bucket>/<dataset>/collection.json`; list with
   `curl "https://s3-west.nrp-nautilus.io/<bucket>/?list-type=2&prefix=<path>/"`. No key needed.
 - Write: only from a publish job in `geo-workflows`, whose `rclone-config` secret is the only write key. Patterns: `catalog/bio-oracle/k8s/licence-886/` (edit the live file in place) and `catalog/ncp/k8s/invest-peru-2019/invest-peru-2019-publish-stac.yaml` (generate it). Files built locally go in through a ConfigMap (up to 1 MiB, binary included).
   **Your machine holds no S3 write key and never should**: keys are kept in as few places
@@ -81,7 +86,7 @@ Canonical STAC/data live on NRP S3 (`s3://public-<bucket>/`, public URL `https:/
 
 ### You publish to NRP. Downstream copies are NOT your job.
 
-NRP is where your work ends. **Backup and mirror tiers — source.coop, MinIO, and any other copy of
+NRP is where your work ends. **Backup and mirror tiers — source.coop, the office store, and any other copy of
 this data anywhere — are owned by a different agent, and nothing about them is in scope for this
 repo.** You do not add buckets to a mirror list, decide which prefixes are excluded from one,
 record a redistribution verdict in an inventory, or open a PR against the repo that holds those
@@ -106,6 +111,15 @@ Two things will tempt you across this line, and both have:
 If a task genuinely seems to require a mirror-side change, that is a signal to stop and hand it
 over, not to make the change.
 
+### The app that asked for the dataset is in scope
+
+Mirrors are not yours; the app a dataset was requested for is. Publishing does not put a
+dataset in front of that app's users: its layer config and dataset pages are hand-kept in the
+app's repo and go stale silently. When the issue carries an app label (`coasts`, tracked in
+#797), finish by adding the dataset there, following that repo's AGENTS.md (coasts:
+"Syncing with the catalog" in SchmidtDSE/coasts). Pushing an app's `main` deploys it, so get
+the owner's OK first.
+
 ## Git workflow
 
 **Use a worktree for every dataset task.** Sessions in this repo frequently open on a stale in-flight branch (e.g. last week's paused ingest); committing there silently mixes unrelated work and forces cherry-picks later. Before staging changes:
@@ -116,7 +130,7 @@ over, not to make the change.
 
 ## ⛔ HARD BOUNDARY 2: Do NOT Touch the `cng-datasets` Tool Repo
 
-Work only in `data-workflows`. Do not edit/commit/push/PR to `boettiger-lab/datasets` or any other repo. If `cng-datasets` has a bug: file a GitHub issue on `boettiger-lab/datasets` with a minimal reproducible example (see below), tell the user, and wait. Prior hotfixes have caused production failures — the tool has tests and a deploy pipeline, and unreviewed hotfixes bypass them.
+Work only in this repo (`SchmidtDSE/geo-workflows`). Do not edit/commit/push/PR to `boettiger-lab/datasets` or any other repo, except the requesting app's layer config and dataset pages (below Hard Boundary 1). If `cng-datasets` has a bug: file a GitHub issue on `boettiger-lab/datasets` with a minimal reproducible example (see below), tell the user, and wait. Prior hotfixes have caused production failures — the tool has tests and a deploy pipeline, and unreviewed hotfixes bypass them.
 
 ### Bug reports must include a tested MRE
 
@@ -140,7 +154,7 @@ print(c.execute(\"SELECT ST_AsText(ST_Envelope(geom)) FROM read_parquet('/tmp/ou
 # → wrong: xmin=38.32 (lat) instead of -120.07 (lon)
 ```
 
-## ⛔ HARD BOUNDARY 3: Jobs run in `geo-workflows`, not `biodiversity`
+## ⛔ HARD BOUNDARY 3: Jobs run in the `geo-workflows` namespace, not `biodiversity`
 
 **Status (2026-07-05): MIGRATION IN PROGRESS** (glen-ops#21). `geo-workflows`
 is provisioned as the least-privilege job-submission namespace; `biodiversity` keeps
@@ -173,10 +187,10 @@ kubectl -n geo-workflows get jobs | grep <name>
 - Orchestrator SAs `cng-datasets-workflow` / `workflow-runner` (create/watch/delete child Jobs).
 - Child job pods run as the `default` SA, **hardened to mount no k8s token** (they need only S3).
 - `rechunk-scratch` PVC (2Ti RWX) for >50Gi scratch (binds once Ceph is healthy).
-- **No enforced ResourceQuota** — but keep the good-practice targets anyway:
-  **≤200 simultaneous pods** and **~50Gi ephemeral per job** (`limits.ephemeral-storage`;
-  a default, not an enforced max — see below),
-  especially on large-completion fan-out jobs. Oversubscribing is antisocial on shared nodes.
+- **A 300-pod ResourceQuota** (`reached-quota`; `biodiversity`'s is 200). Keep to the
+  good-practice targets below it anyway: **≤200 simultaneous pods** and **~50Gi ephemeral per
+  job** (a default, not an enforced max; skill `job-troubleshooting`), especially on
+  large-completion fan-out jobs. Oversubscribing is antisocial on shared nodes.
 
 **Credentials you have, and the only two you ever need:**
 - **Public buckets (almost everything).** Build jobs read and write **NRP only**, with the
@@ -185,11 +199,21 @@ kubectl -n geo-workflows get jobs | grep <name>
   A workflow-namespace `rclone-config` holding only `[nrp]` is **correct, not a
   missing-remote bug** (internal endpoint `http://rook-ceph-rgw-nautiluss3.rook`,
   `upload_concurrency=16`, `chunk_size=64Mi`).
-- **Private buckets** (`private-wyoming`, `private-tpl`) live only on MinIO. Mount a
-  **scoped, single-bucket, on-demand EXPIRING mint** for that one bucket
-  (`mc admin user svcacct add <parent> --policy <one-bucket> --expiry …`; the
-  `wyoming-publish` model) — never a standing broad key. This is the only MinIO access a
-  build job ever has.
+- **Private buckets** (`private-wyoming`, `private-tpl`) live only on the office RustFS store,
+  `s3.carlboettiger.info` (path-style; it replaced MinIO on 2026-11-18, #985). Carl mints a
+  **scoped, single-bucket, on-demand EXPIRING key** for that one bucket by hand
+  (`rc admin service-account create <alias> <AK> <SK> --user <parent> --policy <one-bucket>
+  --expiry …`; the `wyoming-publish` model), and revokes it with `rc admin service-account rm`
+  after the job, since expiry enforcement is untested. Never a standing broad key. The job runs
+  in the consuming app's namespace (`biodiversity` for wyoming), not `geo-workflows`, or on the
+  lab's own cirrus Armada in `armada-jobs`. That namespace is shared by every cirrus queue, so
+  the key's secrets sit there only for the length of the run (#1104). This is the only
+  office-store access a build job ever has. Procedure, both paths: **skill `private-ingest`**.
+  Private data is never stored on NRP, and that includes NRP's own RustFS
+  (`rustfs.nrp-nautilus.io`): it is not suited to secure data. An app that serves private data
+  reads it from `s3.carlboettiger.info` with its own read-only key, as wyoming does. glen-ops
+  records tpl-internal reading `private-tpl` from NRP RustFS; that is a pending move, not a
+  precedent (#1104).
 
 ⛔ **Never add any other remote or secret to a workflow namespace.** If a job appears to need
 one, it is out of scope — stop and ask.
@@ -216,11 +240,16 @@ Rasters produce COG + hex only (no GeoParquet/PMTiles). Workflow: create WGS84 C
 SELECT ST_GeometryType(geom), COUNT(*) FROM read_parquet('s3://...') GROUP BY 1
 ```
 - **Points/MultiPoints:** each point → one H3 cell. At coarse resolutions (6–8) many points collapse to the same cell. Warning emitted during hex. Document in STAC.
-- **Lines/MultiLines:** supported as of `cng-datasets` PR #69. Each line is buffered by the H3 circumradius at the target resolution before polyfill. Default resolution **8** (auto-detected). Document: *"Line features were hexed to H3 resolution 8 by buffering each segment by the H3 cell circumradius before polyfill."*
+- **Lines/MultiLines:** each line is indexed to every H3 cell it passes through (cng-datasets 0.8.1 and later; earlier builds missed cells, increasingly with latitude, #728). Default resolution **8** (auto-detected). Document: *"Each line was indexed to every H3 cell it passes through at resolution 8."*
 
-**ALWAYS use the k8s workflow. Local env lacks tools and permissions.**
+**ALWAYS use the cluster workflow. Local env lacks tools and permissions.**
 
 ### Local env (YAML generation only)
+
+**No libgdal on this machine** (`gdal-config` missing, as on cirrus): do not install one, and do
+not reach for podman or another container runtime. Run the generator as a small pod or Armada
+job on the image `ghcr.io/boettiger-lab/datasets:latest`, and bring the YAML back through the
+pod log (`tar czf - <dir> | base64 -w0`). Worked example: skill `private-ingest`.
 
 `cng-datasets` does `from osgeo import gdal` at **import time**, so even the pure-templating
 `workflow`/`raster-workflow` subcommands won't load without the Python GDAL binding — you get
@@ -265,8 +294,8 @@ External downloads are slow/rate-limited; restart from S3 if conversion fails. S
 access date is the field that makes a provenance chain resolvable to an actual edition, and it is
 unrecoverable after the fact: publishers overwrite in place (FWS republishes the NWI every May and
 October at the same URL, with no dated archive) and links rot (the CAL FIRE FRAP raster has *no*
-stable public download URL at all). When either happens, **your staged copy plus its checksum ARE
-the provenance** — there is nothing else left to point at. Capture, on the collection: the upstream
+stable public download URL at all). When either happens, **the checksum and access date you
+recorded ARE the provenance** — the staged copy is deleted after the build (below). Capture, on the collection: the upstream
 **landing page** (stable, not a fragile direct-download link), the **edition label** if upstream
 publishes one, the **access date**, and the staged raw's **path + size + checksum**. Recompute the
 checksum from the object, never transcribe it. Worked examples: `wetlands/nwi` and `cwhr`/`cwhr13`
@@ -292,6 +321,16 @@ command: [bash, -c, |
 ]
 ```
 
+⛔ **Delete the staged raw once the build is done.** When the published outputs are verified
+(`verify-stac.py` exits 0 on the post-cluster run) and the provenance above is in the STAC, the
+last job of the task removes `s3://<bucket>/raw/<dataset>/`. Raw is a build cache: upstream
+still serves it, and we do not hold copies of other people's data on shared storage. A rebuild
+re-stages from upstream.
+
+**So an empty `raw/` is evidence of nothing.** Never conclude from a missing raw file that a
+source was never received, never processed or never staged. Ask the published data, the STAC
+and the issue instead.
+
 ### Step 1c: Preprocessing multi-file zipped datasets
 
 **`cng-convert-to-parquet` rejects multiple `.zip` URLs.** For per-state/per-region zips, run a
@@ -307,38 +346,41 @@ cng-datasets workflow \
   --hex-memory 32Gi --max-completions 200 --max-parallelism 50 \
   --output-dir catalog/<dataset>/k8s/<name>
 ```
+(`--max-completions 200` here is the **k8s** backend's cap. It does not apply to Armada; see below.)
 
 Add `--layer <LayerName>` for multi-layer sources (one workflow per layer). The `/` in `--dataset` creates hierarchical S3 paths; `-` is used in k8s job names.
 
-**Prefer `--backend armada` for hex-heavy workflows.** k8s backend caps at 200 indexed completions and 200 pods namespace-wide. Armada removes both and allows `--chunk-size 1` (one feature per job), critical when polygon sizes vary wildly (a single Russia/China chunk can run for hours while 199 others finish in minutes):
+**Off NRP** (cirrus, the office store), pass `--profile <file>`: the built-in defaults are NRP's
+endpoints, namespace and node affinity. Some NRP settings cannot be overridden yet (datasets#373);
+skill `private-ingest` lists the hand edits.
+
+**Prefer `--backend armada` for hex-heavy workflows.** k8s backend caps at 200 indexed completions, and the namespace quota caps pods (300 in `geo-workflows`). Armada removes both and allows `--chunk-size 1` (one feature per job), critical when polygon sizes vary wildly (a single Russia/China chunk can run for hours while 199 others finish in minutes):
 ```bash
 cng-datasets workflow ... --h3-resolution 8 --parent-resolutions "0" \
   --max-completions <N-features> --backend armada ...
 ```
-With `--backend armada` the CLI emits armada YAMLs for all steps alongside k8s manifests. Submit in order manually (no orchestrator):
-```bash
-armadactl submit catalog/<dataset>/k8s/<name>/armada-<name>-setup-bucket.yaml
-armadactl submit catalog/<dataset>/k8s/<name>/armada-<name>-convert.yaml
-armadactl submit catalog/<dataset>/k8s/<name>/armada-<name>-plan.yaml      # if emitted (cells-per-chunk plan, #124)
-armadactl submit catalog/<dataset>/k8s/<name>/armada-<name>-pmtiles.yaml
-armadactl submit catalog/<dataset>/k8s/<name>/armada-<name>-hex.yaml
-# wait for hex, then:
-armadactl submit catalog/<dataset>/k8s/<name>/armada-<name>-repartition.yaml
-```
-Monitor: **https://armada-lookout.nrp-nautilus.io**
 
-⛔ **Load this before your first `armadactl` command, not after it hangs** — auth is a device-code
-flow, not the documented PKCE one, and the code expires in 60 seconds. That, install/config, the
-queue-to-namespace mapping, priority classes, and when to microslice: **skill `armada-pipeline`**.
+⛔ **Under Armada, never leave `--max-completions` at 200.** 200 is the NRP k8s indexed-Job cap
+and nothing else. The generator still defaults to it on the Armada backend, and then silently
+packs the whole dataset into 200 fat chunks (12.9M parcels became 200 × 64k, #1104). Set it to at
+least `N-features / 1000`, so the planner's 1,000-features-per-chunk default decides, or to
+`N-features` for `--chunk-size 1` when feature sizes vary wildly. Many small chunks are the point
+of Armada: hex RAM follows the cells in a chunk, so small chunks need small requests, and a
+4–8Gi pod places on almost any of NRP's 500+ nodes, while a 32Gi pod waits for the few that
+have that much free. **Size `--hex-memory` from a probe of a few chunks** (skill
+`hex-tuning`), not by copying 16–32Gi from a k8s recipe. Submit a job file of thousands of
+pods in batches: one multi-MB submit is too large for the API.
+With `--backend armada` (or `auto`) the CLI emits `armada-<name>-<step>.yaml` for every step
+alongside the k8s manifests. **Run them with `scripts/armada-run.py <recipe-dir> -c <context>`**:
+it submits each step in dependency order, waits on Armada's job-set state (not on pods, which
+Armada deletes minutes after they finish), submits thousand-job files in batches, resubmits
+failed jobs (`--retries`, default 2) and stops on what still fails. `--dry-run` prints the plan,
+and `--from <step>` resumes. Don't hand-submit step by step or write your own batch loop (#1104).
 
-Convert an existing k8s hex YAML to Armada (for rechunking):
-```python
-from cng_datasets.k8s.armada import k8s_indexed_job_to_armada, save_armada_yaml
-import yaml
-with open('<name>-hex.yaml') as f: job_spec = yaml.safe_load(f)
-armada_spec = k8s_indexed_job_to_armada(job_spec, queue='geo-workflows', job_set_id='<name>-hex')
-save_armada_yaml(armada_spec, 'armada-<name>-hex.yaml')
-```
+⛔ **Load skill `armada-pipeline` before your first `armadactl` command, not after it hangs** —
+auth is a device-code flow, not the documented PKCE one, and the code expires in 60 seconds. It
+also has the submit order, converting an existing manifest, priority classes, NRP's 6-hour pod
+limit, gap-fill, and when to microslice.
 
 #### Raster
 
@@ -419,13 +461,20 @@ A ~300K-feature vector run typically takes 1–2 hours.
 **Never write STAC/README into `catalog/<dataset>/stac/`.** Draft and check them in `/tmp/`, then
 publish from a job (Hard Boundary 1), which reads the live collection, runs the guard, and uploads:
 ```bash
-rclone cat nrp:<bucket>/<dataset>/stac-collection.json > /tmp/live.json 2>/dev/null || : > /tmp/live.json
-python3 guard.py /tmp/stac-collection.json /tmp/live.json   # must exit 0
-rclone copyto /tmp/stac-collection.json nrp:<bucket>/<dataset>/stac-collection.json
+rclone cat nrp:<bucket>/<dataset>/collection.json > /tmp/live.json 2>/dev/null || : > /tmp/live.json
+python3 guard.py /tmp/collection.json /tmp/live.json   # must exit 0
+rclone copyto /tmp/collection.json nrp:<bucket>/<dataset>/collection.json
 ```
 
+**The catalog is Portolan-shaped (#1060).** Every node has its own folder: a collection is
+`collection.json`, a grouping node `catalog.json`. Its `id` is the folder path from the root,
+with the bucket name minus `public-` (`public-tpl/landvote/collection.json` has id
+`tpl/landvote`). The guard and `verify-stac.py` refuse anything else. The old
+`stac-collection.json` files are copies generated for apps that still read them
+(`catalog/portolan/k8s/layout-1060/portolan-backport.yaml`); never edit or write one.
+
 **Replacing a live collection goes through `scripts/stac-publish-guard.py`.**
-It keeps the live default styles, renders and `rel: pmtiles` links the new file lacks, and
+It keeps the live default styles, renders, `rel: pmtiles` links and README link the new file lacks, and
 refuses a file that would drop the live column dictionary or revert an asset-key rename. A job
 that uploads a collection must run it (CI checks, `scripts/check-stac-publish-guard.py`); the
 script's docstring has the job snippet.
@@ -433,7 +482,7 @@ script's docstring has the job snippet.
 ⛔ **Do not hand-check the STAC rules — run the gate.**
 
 ```bash
-scripts/verify-stac.py --no-data /tmp/stac-collection.json       # pre-publish (static)
+scripts/verify-stac.py --no-data /tmp/collection.json            # pre-publish (static)
 scripts/verify-stac.py --bucket <bucket> --dataset <dataset>     # post-cluster (full, data-backed)
 ```
 
@@ -447,11 +496,12 @@ and rescale (Portolan, #881). Reuse the paint the GLEN apps already use (`script
 for a layer no app shows, examine the data, pick its primary variable and build the default on
 it with `scripts/default-style.py`. A one-colour default is refused unless the style says why
 the data has no variable worth showing. Then draw its thumbnail with `scripts/thumbnail.py`.
+In a job, cng-datasets 0.16.0 does both: `cng-datasets style` and `cng-datasets vector-thumbnail`.
 
 Everything about *what to write* — the user-facing description register, `table:columns`
 placement, SPDX license rules, categorical `values`, hex per-feature duplication notes, `h3:*`
 declarations, point/line notes, default styles — is in **skill `stac-authoring`**. Load it before writing or
-editing any `stac-collection.json` or README.
+editing any `collection.json` or README.
 ### Step 6: Register in the parent sub-catalog
 
 **The STAC catalog is a TREE** — datasets belong in their domain/bucket sub-catalog, not the root.
@@ -459,56 +509,13 @@ Only touch the root when adding a **new** top-level sub-catalog. Procedure: **sk
 `stac-authoring`**.
 ### Step 7: Get the licence right
 
-**This is a metadata step and nothing else.** Every collection carries an accurate SPDX
-`license` plus a `{"rel": "license"}` link in its STAC (Step 5). Getting it wrong is how data
-ends up over- or under-published.
-
-- Record what upstream actually granted, with evidence.
-- **The test is decidability: a reader must be able to tell whether we may redistribute, and
-  under what restrictions.** An accurate SPDX id (`CC-BY-4.0`, `CC-BY-NC-4.0`, `public-domain`)
-  settles it by itself. A placeholder (`other` / `various` / `proprietary`) names no terms, so it
-  settles nothing on its own — it needs either a licence link that IS the terms document (WDPA's
-  `protectedplanet.net/en/legal`) or a description that states the terms. Either satisfies the
-  rule; boilerplate for its own sake does not. `verify-stac.py` reports
-  `license-terms-not-stated` (ADVISORY) when neither is present (#651).
-- If the terms are genuinely unconfirmed or no licence was granted, say so plainly in the
-  description — including "no grant has been located", when that is the honest answer. Never
-  assert an SPDX id upstream did not grant, and never name a provider as `licensor` when no
-  licence was granted. This has gone wrong in both directions — `rivers/american-rivers/*`
-  asserted `CC-BY-4.0` with no `licensor` behind it, and
-  `hazard/mid-century-habitat-climate-exposure` asserts `CC-BY-4.0` while its own description
-  says the terms "require confirmation".
-- **One terms page grants one thing.** Two collections citing the same licence URL must declare
-  the same `license`; `verify-stac.py` reports `license-inconsistent-for-terms` (ADVISORY) when
-  they do not — `wdpa` (`proprietary`) and `wdoecm-may-2026` (`other`) cite the same
-  Protected Planet legal page.
-- Do not invent a terms URL to clear the gate. If no public terms page exists, the finding
-  stands; record the facts in the description and say so in the issue.
-- **Restrictive terms are enforced by policy, not by access control. Match the provider's
-  access model; never exceed it.** Licence clauses such as "no redistribution", "not
-  downloadable", "non-commercial only" or "academic use only" are not a reason to keep data out
-  of a public bucket. If the provider serves open downloads and relies on its written terms
-  alone (no login, no credential check — UNEP-WCMC, Protected Planet/WDPA), we host it in an
-  ordinary `public-*` bucket and enforce the same way: the licence travels with the data (the
-  `license` field, the licence link, and the terms written into the description). We never
-  build a stronger gate than the provider uses. When the provider itself requires a login or
-  authorisation before the first download, the data goes behind an equivalent gate here, and
-  that is a scoping question for the issue. Whether such data may go on an open-reuse mirror like source.coop is the mirror
-  agent's decision, not yours (see "You publish to NRP" above).
-- **Obligations a licence places on the licensee are Carl's, as PI.** Examples are "notify the
-  Director", "request permission for commercial use" and "cite as …". State the obligation in
-  the collection description so users see it. Do not raise it as a blocker on the build, treat
-  a published layer as a breach, or ask whether "the ingest" triggers it. Note it in the issue
-  for Carl.
-- **One sanctioned exception, and only this one: data contributed directly to us, where no terms
-  were ever published.** Here "no public terms page" is not a gap to be researched — it is the
-  complete answer, so a permanently-red finding would be recording a fact as a defect. Publish the
-  statement of terms beside the data (`s3://<bucket>/<dataset>/LICENSE.md`) and link it. The
-  document must **grant nothing**: it records what was and was not given. `verify-stac.py` reports
-  `license-terms-self-hosted` (ADVISORY) whenever a licence link resolves to our own bucket, so this
-  can never be mistaken for a verified upstream grant. Worked example: `high-seas/mpa-candidates`
-  (#579). This does **not** licence guessing anywhere else — for data with a real publisher, an
-  absent terms page still leaves the finding standing.
+Every collection carries an accurate SPDX `license` and a `{"rel": "license"}` link, recording
+what upstream actually granted. A placeholder (`other`, `proprietary`) needs the terms linked or
+written out; never invent a grant, a licensor or a terms URL. Match the provider's access model,
+never exceed it: restrictive terms on openly downloadable data travel with the data in a
+`public-*` bucket. Obligations on the licensee are Carl's, as PI: state them, do not block on
+them. The full rules, and the one exception for directly contributed data: **skill
+`stac-authoring`**.
 
 ## Hex sizing and resolution
 
@@ -529,15 +536,17 @@ Full memory model, resolution and parent-set decision tables, vector/raster work
 and reprocessing failed chunks: **skill `hex-tuning`** (raster specifics: **`raster-hexing`**).
 ## Pod-count good practice (`geo-workflows`)
 
-**Keep ≤200 simultaneous pods** across all your jobs. `geo-workflows` has **no enforced
-ResourceQuota** (unlike the legacy `biodiversity` namespace, which hard-capped at 200), but
-≤200 is the good-practice target — oversubscribing is antisocial on shared nodes. Applies to
+**Keep ≤200 simultaneous pods** across all your jobs. `geo-workflows` enforces a
+ResourceQuota of **300 pods** (`reached-quota`; `biodiversity`'s is 200, checked 2026-11-17 with
+`kubectl -n <ns> get resourcequota`), so past 300 new pods are refused with `exceeded quota:
+reached-quota`. ≤200 is the good-practice target below that — oversubscribing is antisocial on
+shared nodes. Applies to
 the **k8s backend only** — armada queues externally and is not constrained.
 
 **Rule: never submit more than one k8s hex workflow at a time.** With `--max-parallelism 50`, a
 single hex job can take 50 pods; on the legacy `biodiversity` namespace concurrent hex workflows
-tripped its quota (`exceeded quota: reached-quota, used: pods=200`); on `geo-workflows` there is
-no wall, so self-limit. Run sequentially:
+tripped its quota (`exceeded quota: reached-quota, used: pods=200`); `geo-workflows` refuses
+pods past 300, and self-limiting well below that keeps the namespace usable for others. Run sequentially:
 ```bash
 for d in dataset-a dataset-b dataset-c; do
   kubectl apply -n geo-workflows -f catalog/.../k8s/$d/configmap.yaml -f catalog/.../k8s/$d/workflow.yaml
@@ -545,34 +554,32 @@ for d in dataset-a dataset-b dataset-c; do
 done
 ```
 
-With armada, submit freely — chunk-size 1 (one pod per feature) eliminates "one slow pod blocks everything."
-
-⛔ **Pod count is not what decides whether those pods survive.** At `opportunistic` priority a
-long pod is preempted rather than finished, and retries hide it — a job reports `Complete=True`
-while indexes are killed and restarted, and a retry-exhausted index leaves *stale* data, not
-missing data. Before submitting anything whose pods run over an hour: **skill `pod-preemption`**.
-
-⛔ **Default priority has its own cost: NRP's usage policy (#804).** NRP checks every non-opportunistic pod older than 30 minutes against its request. Memory is checked when the request is over 2 GiB and must be 20–150% used. CPU is checked when the request is over 1 core and must be 20–200% used. More than **4 out-of-range pods across the account** makes NRP deny every Deployment change on Carl's account. On 2026-10-26, a 16Gi-request backfill using 1–2.5Gi blocked a production rollout this way. A separate policy caps limit/request at **1.2**. So:
-- Pods under ~1 hour (setup-bucket, daily CronJob runs, short fan-out units) use `priorityClassName: opportunistic`.
-- Split long work into short units where practical.
-- Pods that must run long use default priority, sized to measured use, not to the generator's defaults. Check `kubectl top pod` ~30 minutes after launch.
-
-Full rule: **skill `pod-preemption`**.
+⛔ **Pod count is not what decides whether those pods survive; priority and runtime do.** Pods
+under ~1 hour run at `opportunistic`. At that priority a long pod is preempted and silently
+retried, and a retry-exhausted index leaves *stale* data, not missing data. Pods that must run
+long run at default priority (omit `priorityClassName`), where NRP's usage policy (#804) requires
+**zero out-of-range pods at any time**: size them to measured use, or Carl's account is locked
+and can be banned. Before submitting anything whose pods run over an hour: **skill
+`pod-preemption`**.
 
 ## S3 Bucket Layout
 
 ```
-# Vector                                # Raster
-bucket/                                 bucket/
-├── raw/                                ├── raw/
-├── dataset.parquet                     ├── dataset-cog.tif
-├── dataset.pmtiles                     ├── dataset/hex/h0={cell}/data_0.parquet
-├── dataset/hex/h0={cell}/data_0.parquet├── README.md
-├── README.md                           └── stac-collection.json
-└── stac-collection.json
+bucket/
+├── raw/
+├── catalog.json                      # the bucket's node, id <bucket minus public->
+├── dataset.parquet                   # vector
+├── dataset.pmtiles                   # vector
+├── dataset-cog.tif                   # raster
+└── dataset/
+    ├── collection.json               # id <bucket minus public->/dataset
+    ├── README.md
+    ├── AGENTS.md
+    └── hex/h0={cell}/data_0.parquet
 ```
 
-`raw/` holds only upstream input staged for a rebuild. The backup tier treats it as disposable,
+`raw/` holds only upstream input staged for a build in progress, and is emptied when the build
+is done (Step 1b). The backup tier treats it as disposable,
 so **no STAC asset may point into `raw/`**. That includes an upstream file you also want to
 offer for download: publish a copy beside the dataset instead. `verify-stac.py` enforces this
 (`asset-under-raw`, #721).
@@ -623,12 +630,12 @@ open gaps that legitimately force a hand edit today:
 |---|---|
 | multi-dimension fan-out (h0 × year/layer/reducer) for per-year COGs (zarr/netCDF cubes: `mdim-workflow`, #181) | datasets#172 |
 | Armada converter keeps k8s pod shape, drops retry | datasets#183 |
-| no `--convert-memory`; convert fixed at 8Gi | datasets#275 |
+| profiles cannot set https, mark a bucket private (drop setup-bucket), add a nodeSelector, or redirect the `s3://` → `s3-west.nrp-nautilus.io` rewrites; convert has no ephemeral-storage flag; Armada keeps the k8s `--max-completions 200` default and emits one full pod spec per index; the banner drops most flags | datasets#373 |
 | PMTiles `TIPPECANOE_MAX_THREADS` aborts on ≥256-CPU nodes | datasets#273 |
 
-No longer gaps — use the flag, not a hand edit: `--namespace` (#190), `--h0-cells`/`--h0-subset`
-(#191, #213), `--hex-retries`/`--max-failed-indexes` and default priority (#201). Armada steps are
-still submitted in order by hand; that is the design (#39 closed), not a deviation.
+No longer gaps — use the flag, not a hand edit: `--convert-memory` (#275), `--namespace` (#190), `--h0-cells`/`--h0-subset`
+(#191, #213), `--hex-retries`/`--max-failed-indexes` and default priority (#201). cng-datasets emits no
+Armada orchestrator, by design (#39 closed); `scripts/armada-run.py` runs the steps in order.
 
 **The gate.** CI runs `scripts/check-generated-manifests.py --base origin/main` over the recipes your
 PR touches. It ratchets rather than blocking on history: the ~33 pre-existing undeclared recipes are
@@ -645,36 +652,12 @@ the whole point.
 
 - **Do not process data locally.** CLI generates YAML; the cluster does the work.
 - **Do not modify `cng_datasets/` source.** File an issue (see Hard Boundary 2).
-- **Ephemeral is requestable well past the 50Gi default, but the two eviction modes differ —
-  only one is fixed by raising it.** A *limit* eviction (`usage exceeds the total limit of
-  containers <N>`) means the pod passed its own declared limit: unconditional, priority
-  irrelevant, raise the limit. A *node DiskPressure* eviction means the node ran short, and
-  the kubelet picks victims in **priority order** — so a large ephemeral request and
-  `priorityClassName: opportunistic` compound badly. If you raise ephemeral, do not also run
-  at opportunistic (see the pod-preemption skill). Verified 2026-09-13 by server-side
-  admission: 80Gi, 200Gi and 1Ti are all admitted in **both** `geo-workflows` and
-  `biodiversity`; neither namespace's LimitRange carries a `max`, and no ResourceQuota in
-  either mentions ephemeral. The real ceiling is node free space, not policy.
-- **Coming: Armada on 4x GB10 nodes, each with ~4 TB of local/ephemeral storage, largely
-  free.** That changes the calculus recorded here. Today, scratch-heavy raster work is
-  constrained by shared-node disk and must be sized carefully; on that hardware the
-  constraint largely disappears, and Armada becomes the natural home for scratch-heavy and
-  finely-chunked work (datasets#173) rather than a way to escape the k8s completion cap.
-  Until then, size ephemeral from the intermediate and keep priority at default.
-- ⛔ **An ephemeral eviction is indistinguishable from an OOM in `kubectl get pods`.** Both
-  report **exit 137** with `ContainerStatusUnknown` or `Error`. Only `kubectl describe pod`
-  reveals it: `Reason: Evicted` / `Pod ephemeral local storage usage exceeds the total limit
-  of containers`. **If pods die at 137 while sitting far below their memory limit, check
-  ephemeral before touching memory** — on #515 five fvc pods died at 21–23 GiB of a 128 GiB
-  limit and the memory request was raised twice for nothing.
-  **Size hex ephemeral from the localized COG plus margin.** The full-grid fill-collapse
-  intermediate that evicted #515 (34 GB per pod on a 4.3 GB LANDFIRE COG) is gone since
-  datasets#209: with several `--nodata` codes an **integer** source is collapsed as a VRT
-  lookup table (no raster written), and only a **float** source materialises a
-  ZSTD-compressed copy; a single nodata code needs no collapse
-  (`_collapsed_aggregation_input`, `cng_datasets/raster/cog.py`). The multi-tile mosaic
-  (preprocess-cog) has written compressed, sparse intermediates since 0.11.3 (datasets#277).
-- **Keep ephemeral-storage modest.** Generator defaults: hex 10Gi (vector) / 20Gi (raster, `--hex-storage`), preprocess-cog 50Gi (`--cog-storage`), repartition 50Gi, raster merge 100Gi (`--merge-storage`). 50Gi is a good default and what most jobs need. It is **not a hard cap** in `geo-workflows`: the LimitRange there sets `default: 50Gi` with `max` empty, so a larger request is legal and passes validation. (The 50Gi *clamp* was the legacy `biodiversity` namespace, which these jobs no longer run in.) Go above 50Gi only with a reason recorded in the manifest — `wrc-2` warps a striped CONUS source at 60Gi (#592) — and keep it courteous on shared nodes.
+- **Ephemeral storage defaults to 50Gi, and that is not a cap.** A larger request is admitted;
+  the real ceiling is node free disk. Go above 50Gi only with a reason recorded in the manifest.
+  ⛔ **An ephemeral eviction looks exactly like an OOM** (exit 137) in `kubectl get pods`: if pods
+  die far below their memory limit, `kubectl describe pod` and check ephemeral before touching
+  memory. Sizing, the two eviction modes, and when to use the scratch PVC: **skill
+  `job-troubleshooting`**.
 - **Do not use multiple .zip URLs with `cng-datasets workflow`.** Preprocess first.
 - **Do not record operational/how-to-work lessons in agent memory (`~/.claude/.../memory`).** This repo is cloned and run by students — and soon by always-on headless agents (Hermes/openclaw). Anything that should shape how tasks run here belongs in **this AGENTS.md or a local skill (`.claude/skills/`)**, so every clone and headless run behaves the same. A lesson saved only to one VM's memory silently diverges your experience from everyone else's. (Memory remains fine for genuinely personal, non-shareable session context.)
 
@@ -695,7 +678,7 @@ Each submission: `app`, `timestamp`, plus user fields (dataset name, description
 
 Triage:
 1. Review; decide if in scope.
-2. If yes: file a GitHub issue on `boettiger-lab/data-workflows` with `gh issue create --template dataset-import.yml`, then edit in the scope fields.
+2. If yes: file a GitHub issue on `SchmidtDSE/geo-workflows` with `gh issue create --template dataset-import.yml`, then edit in the scope fields.
 3. Tag with the `app` if it came from a specific form.
 
 Form deployment: `dataset-requests/` — see `dataset-requests/README.md` for adding routes / redeploying.

@@ -1,7 +1,7 @@
 ---
 name: stac-authoring
 description: >-
-  Author and verify STAC collection metadata for a published dataset: the verify-stac.py gate, the user-facing description register, table:columns placement, SPDX license rules, categorical values arrays, hex per-feature duplication notes, h3:* resolution declarations, the default MapLibre style (PMTiles) or render (COG) every collection carries, and registering a collection in its parent sub-catalog. Use whenever writing or editing a stac-collection.json or a dataset README.
+  Author and verify STAC collection metadata for a published dataset: the verify-stac.py gate, the user-facing description register, table:columns placement, SPDX license rules, categorical values arrays, hex per-feature duplication notes, h3:* resolution declarations, the default MapLibre style (PMTiles) or render (COG) every collection carries, and registering a collection in its parent sub-catalog. Use whenever writing or editing a collection.json, catalog.json or a dataset README.
 ---
 
 # STAC Authoring
@@ -21,7 +21,7 @@ spending agent context on MCP `SELECT DISTINCT` sweeps — run the gate.
 
 ```bash
 # 1. PRE-PUBLISH (static, against the /tmp file you just wrote):
-scripts/verify-stac.py --no-data /tmp/stac-collection.json
+scripts/verify-stac.py --no-data /tmp/collection.json
 #    Fix every HARD finding before rclone copyto. (Data checks need the data live, so
 #    they run post-publish; --no-data skips them here.)
 
@@ -49,6 +49,13 @@ auto-refresh from S3, so **after your cluster jobs finish, re-fire the check** (
 **README.md MUST include:**
 - A MapLibre GL JS example with the correct `source-layer` (= last segment of `--dataset`), documented prominently
 - A DuckDB example with the full public parquet URL
+
+**Link the README and AGENTS.md beside every new catalog and collection** (Portolan, #1056,
+#1057): `{"rel": "describedby", "href": "./README.md", "type": "text/markdown"}` and
+`{"rel": "agents", "href": "./AGENTS.md", "type": "text/markdown"}`, both relative. The
+AGENTS.md is the catalog's one generic file, `catalog/portolan/k8s/agents-md-1057/catalog-agents.md`,
+uploaded as `AGENTS.md` from the publish job; never write a per-dataset one, because dataset
+specifics belong in the STAC and the README. The publish guard keeps both links.
 
 ### ✍️ Descriptions are USER-FACING COPY — agents quote them to end users
 
@@ -130,25 +137,57 @@ was 8.5 points wrong — the same mechanism as the pinyon-juniper defect (#505).
   naming one US state whose bbox reaches >1° outside it with no footprint sentence
   (`title-names-state-but-bbox-exceeds-it`, ADVISORY) — the fix is the sentence, not a narrower bbox.
 
-**stac-collection.json MUST include:**
+**Names and ids (Portolan, #1060).** A collection is `<bucket>/<path>/collection.json`, a
+grouping node `<bucket>/<path>/catalog.json`, one node per folder. The `id` is the folder path
+from the root with the bucket name minus `public-`: `public-tpl/landvote/collection.json` has
+id `tpl/landvote`, the bucket node `public-tpl/catalog.json` has id `tpl`. Never write a
+`stac-collection.json`: those are generated copies for apps that still read the old URLs.
 
-- **License — REQUIRED on every collection.** Set the top-level STAC `license` field to the **SPDX identifier** of the upstream data license (e.g. `CC-BY-4.0`, `CC-BY-NC-4.0`, `CC-BY-SA-4.0`, `CDLA-Permissive-2.0`, `public-domain`). Use `"other"` **only** when no SPDX id applies, and `"various"` **only** for a meta-collection whose children genuinely differ — never as a lazy default. For `other`/`various` (and recommended for all), add a license link: `{"rel": "license", "href": "<canonical terms URL>", "type": "text/html"}`. **Exception — a meta-collection (one with `child` links) may use `various`/`other` WITHOUT a license link:** its real licenses live on the child collections (each carrying + verified for its own license), and redistribution gating (source.coop excludes, etc.) keys on those per-child licenses, not the parent. A single parent-level link would misrepresent genuinely mixed children. `verify-stac.py` enforces the link only on **leaf** collections (and always for `proprietary`). **Verify the real upstream terms — do not guess `proprietary`.** The license drives redistribution decisions (e.g. whether a dataset may be mirrored to source.coop); a wrong value is a compliance risk. NonCommercial / ShareAlike licenses are fine but MUST be recorded as such (`CC-BY-NC-*`, `CC-BY-SA-*`) so downstream users aren't misled. US federal works = `public-domain`.
+**collection.json MUST include:**
 
-- **Directly contributed data with no published terms — you are the one who states them.** A
-  dataset handed over by a colleague with **no citation, no attribution, and no URL** has a
-  *complete* provenance: there is nothing upstream to find. Do not treat it as missing metadata
-  to backfill, and do not invent a terms URL to clear the gate. But `proprietary` without a
-  `{"rel": "license"}` link is a HARD finding, and no upstream page exists to link — the rule
-  assumes one always does, so the gate is otherwise unsatisfiable. The resolution: **publish the
-  terms statement beside the data** (`s3://<bucket>/<dataset>/LICENSE.md`) and link that, exactly
-  as #417 treats a stored raw + checksum as the provenance when no stable public link exists.
-  The document must **grant nothing** — it records what was and was not given: contributed
-  directly, no public source, no citation, no named attribution, no redistribution right, reuse
-  elsewhere needs the owner's permission. Keep `license: "proprietary"`, which is the correct
-  advisory signal to the mirror-scope auditor (no grant → not mirrored). `verify-stac.py` reports
-  `license-terms-self-hosted` (ADVISORY) whenever a license link resolves to our own bucket, so
-  the special case stays visible and is never mistaken for a verified upstream grant. Worked
-  example: `high-seas/mpa-candidates` (#579).
+- **License — REQUIRED on every collection: an accurate SPDX `license` plus a `{"rel": "license"}` link.**
+  The licence is the whole of this repo's say in redistribution: the mirror tier routes on it, so a
+  wrong value over- or under-publishes data.
+  - **Use the SPDX id upstream actually granted, with evidence** (`CC-BY-4.0`, `CC-BY-NC-4.0`,
+    `CC-BY-SA-4.0`, `CDLA-Permissive-2.0`, `public-domain`; US federal works are `public-domain`).
+    NonCommercial and ShareAlike are fine but must be recorded as such. Never guess `proprietary`.
+  - **The test is decidability:** a reader must be able to tell whether we may redistribute, and
+    under what restrictions. An SPDX id settles it alone. A placeholder (`other`, `various`,
+    `proprietary`) settles nothing alone: it needs a licence link that IS the terms document
+    (WDPA's `protectedplanet.net/en/legal`) or a description that states the terms
+    (`license-terms-not-stated`, ADVISORY, #651). Use `other` only when no SPDX id applies, and
+    `various` only for a meta-collection whose children genuinely differ. A meta-collection (one
+    with `child` links) may omit the link, since each child carries its own; `verify-stac.py`
+    requires it on leaf collections, and always for `proprietary`.
+  - **Unconfirmed or ungranted terms are stated plainly**, including "no grant has been located".
+    Never assert an SPDX id upstream did not grant, and never name a `licensor` when no licence was
+    granted (`rivers/american-rivers/*` asserted `CC-BY-4.0` with no licensor;
+    `hazard/mid-century-habitat-climate-exposure` asserts it while its description says the terms
+    "require confirmation"). Do not invent a terms URL to clear the gate: if no public terms page
+    exists, the finding stands, and the facts go in the description and the issue.
+  - **One terms page grants one thing.** Two collections citing the same licence URL declare the
+    same `license` (`license-inconsistent-for-terms`, ADVISORY; `wdpa` and `wdoecm-may-2026` cite
+    the same Protected Planet page as `proprietary` and `other`).
+  - **Match the provider's access model; never exceed it.** "No redistribution", "non-commercial
+    only" or "academic use only" are not reasons to keep data out of a public bucket. If the
+    provider serves open downloads under written terms alone (UNEP-WCMC, Protected Planet/WDPA),
+    host it in an ordinary `public-*` bucket and let the licence travel with the data (field, link,
+    terms in the description). If the provider requires a login before the first download, the data
+    goes behind an equivalent gate here, and that is a scoping question for the issue.
+  - **Obligations on the licensee are Carl's, as PI** ("notify the Director", "request permission
+    for commercial use", "cite as …"). State them in the description and note them in the issue
+    for Carl. Do not block the build on them or treat a published layer as a breach.
+  - **One exception: data contributed directly to us, where no terms were ever published.** No
+    citation, no attribution and no URL is a complete provenance, not missing metadata, and the
+    link rule would otherwise be unsatisfiable. Publish a terms statement beside the data
+    (`s3://<bucket>/<dataset>/LICENSE.md`) and link it. It must **grant nothing**: it records that
+    the data was contributed directly, with no public source, citation or named attribution, no
+    redistribution right, and reuse elsewhere needing the owner's permission. Keep
+    `license: "proprietary"` (no grant, so not mirrored). `verify-stac.py` reports
+    `license-terms-self-hosted` (ADVISORY) for any licence link into our own bucket, so this is
+    never mistaken for an upstream grant. Worked example: `high-seas/mpa-candidates` (#579). This
+    licenses no guessing elsewhere: for data with a real publisher, an absent terms page leaves
+    the finding standing.
 
 - **Provenance — record the access date and the staged raw's fingerprint (#417).** A provenance
   *chain* (`rel: about` to the landing page, `rel: source` to where you actually read it,
@@ -191,18 +230,18 @@ was 8.5 points wrong — the same mechanism as the pinyon-juniper defect (#505).
 
   ```json
   "links": [
-    {"rel": "self",   "href": "https://s3-west.nrp-nautilus.io/<bucket>/<path>/stac-collection.json", "type": "application/json"},
-    {"rel": "root",   "href": "https://s3-west.nrp-nautilus.io/public-data/stac/catalog.json",        "type": "application/json"},
-    {"rel": "parent", "href": "<URL of the collection that links to this one as a child>",             "type": "application/json"},
-    {"rel": "child",  "href": "<URL of each sub-collection>",                                          "type": "application/json"}
+    {"rel": "self",   "href": "https://s3-west.nrp-nautilus.io/<bucket>/<path>/collection.json", "type": "application/json"},
+    {"rel": "root",   "href": "https://s3-west.nrp-nautilus.io/public-data/stac/catalog.json",   "type": "application/json"},
+    {"rel": "parent", "href": "../catalog.json",                                                  "type": "application/json"}
   ]
   ```
 
   Rules:
-  - `self` = the collection's own S3 URL.
+  - `self` = the node's own S3 URL, absolute.
   - `root` = always the NRP root catalog (`public-data/stac/catalog.json`).
-  - `parent` = the collection that holds this one as a `child` link. For top-level bucket collections this is the root catalog. For nested sub-collections (e.g. `public-rivers/american-rivers/dam-removal/`) this is the domain collection (`public-rivers/american-rivers/stac-collection.json`), **not** the root.
-  - `child` = `"rel": "child"` (not `"item"`) for every sub-collection. `"rel": "item"` is for individual STAC Items (features), not Collections.
+  - `parent` = the catalog that holds this one as a `child` link. For a top-level bucket node this is the root catalog. For a nested node (e.g. `public-rivers/american-rivers/dam-removal/`) this is the grouping catalog (`public-rivers/american-rivers/catalog.json`), **not** the root.
+  - `child` (on a catalog only; collections hold no children) = `"rel": "child"` (not `"item"`) for every node below it.
+  - Links within a bucket are relative (`../catalog.json`, `./landvote/collection.json`); links to the root or another bucket are absolute. `"rel": "item"` is for individual STAC Items (features), not Collections.
   - **Without `self`/`root`/`parent`, GLEN cannot traverse the tree and the collection won't expand.**
 
 - **Asset keys encode the dataset, not the format.** Never use generic keys (`pmtiles`, `geoparquet`, `h3-parquet`, `parquet`, `hex`) — they collide and break downstream apps. Use `{last-segment}-{format}`:
@@ -229,6 +268,40 @@ was 8.5 points wrong — the same mechanism as the pinyon-juniper defect (#505).
 - **Hex asset `href` MUST use the Hive-partitioned glob — never a bare directory:**
   - ❌ `.../census-2025/sldl/hex/`
   - ✅ `.../census-2025/sldl/hex/h0=*/data_0.parquet`
+
+- **Hex partitions: add the partition extension fields beside the hex asset, never instead of
+  it** (Carl, 2026-11-19, datasets#340). Portolan describes partitioned data with collection-level
+  `partition:*` fields. Add them, and keep the hex asset: consumers find hex by its asset key, a
+  collection can hold several hex outputs, and only the asset carries `h3:*`, its own
+  `table:columns` and `created`.
+
+  ```json
+  "stac_extensions": [...,
+    "https://schemas.portolan-sdi.org/incubating/partition/v1.0.0/schema.json",
+    "https://stac-extensions.github.io/storage/v2.0.0/schema.json"],
+  "partition:scheme": "hive",
+  "partition:strategy": "h3",
+  "partition:keys": [{"name": "h0", "type": "int64", "description": "H3 resolution-0 cell id"}],
+  "partition:glob": "s3://<bucket>/<dataset>/hex/h0=*/data_0.parquet",
+  "partition:file_count": 122,
+  "storage:schemes": {"nrp": {"type": "custom-s3",
+    "platform": "https://s3-west.nrp-nautilus.io", "bucket": "<bucket>"}}
+  ```
+
+  Clients, rashid included, read a bare `s3://` URL as Amazon S3, so the `storage:schemes`
+  entry is what points the glob at NRP (Portolan PORTO-FMT-066, #1025). Its `bucket` is the
+  bucket in the glob. An asset or alternate whose `href` is `s3://` adds
+  `"storage:refs": ["nrp"]`. `verify-stac.py` fails a glob without them
+  (`partition-storage-*`).
+
+  Each key is an object, not a bare string; a per-year raster hex has `year` (`int32`) before
+  `h0`, with the glob `hex/year=*/h0=*/data_0.parquet`. The glob is `s3://`, because HTTPS
+  cannot be listed. Take `partition:file_count` from `prefixes` in `<dataset>.checksums.json`,
+  which cng-datasets writes beside the data (or `cng-datasets checksums` backfills). rashid still
+  reports the hex asset's glob href (PTL-AST-012) and its missing `file:checksum` (PTL-AST-003).
+  These two findings are a known deviation, raised with Portolan in
+  [portolan-spec#278](https://github.com/portolan-sdi/portolan-spec/issues/278); do not drop the
+  asset to clear them.
 
 - **Any vector asset with named layers** (PMTiles, GDB, GPKG, etc.) MUST include `"vector:layers": ["<name>"]`. For PMTiles the layer name = last segment of `--dataset`.
 
@@ -447,6 +520,13 @@ same values the apps pass to titiler:
 
 A categorical COG whose colours are embedded as a colour table needs no entry.
 
+`raster-workflow` (cng-datasets 0.16.0 and later) writes `s3://<bucket>/<dataset>.render.json`
+with one render per COG it wrote: the colour table when the COG has one, otherwise `viridis`
+over the 2nd-98th percentile in real units. Add `title` and `assets` to each entry and put it
+under `renders`. It is a default, not the answer: diverging data, a categorical raster without a
+colour table, or log-scaled data needs `cng-datasets cog-render ... --colormap`, `--rescale` or
+`--colormap-json`, run in a job.
+
 **Where the colours come from.** When any GLEN app already shows the layer, reuse its paint:
 `scripts/app-styles.py` reads every app's `layers-input.json` (the list is glen-ops `APPS.md`),
 picks one style when apps disagree (most apps wins, then the app named for the bucket), and writes
@@ -454,7 +534,7 @@ the style files and the patched collection to a scratch directory, with a report
 
 ```bash
 scripts/app-styles.py --fetch --out /tmp/styles --only public-padus   # then review /tmp/styles/report.md
-scripts/verify-stac.py --no-data /tmp/styles/public-padus/padus-4-1/fee/stac-collection.json
+scripts/verify-stac.py --no-data /tmp/styles/public-padus/padus-4-1/fee/collection.json
 ```
 
 Then upload `/tmp/styles/public-padus/` (only styles/ files and the patched collection JSON are
@@ -484,6 +564,12 @@ server), labelled from the column's `CODE=Definition` description, the rest as O
 order. Continuous shades quantile classes of the real range, with missing values in no-data
 grey. `A/B` as the column shades a ratio of two columns. Both write `glen:legend` classes.
 
+`cng-datasets style-profile` and `cng-datasets style` (0.16.0) are the same profile and build
+with the same flags, run in a job. They read the GeoParquet directly instead of through the MCP,
+and write only the style JSON (`--output s3://.../styles/<stem>-<column>.json`), so the job
+still adds the style asset to the collection and runs the guard. Pass `--collection` and
+`--asset` for `CODE=meaning` labels.
+
 A one-colour default is refused (`stac-publish-guard.py` and `verify-stac.py`) unless the data
 really has no variable worth showing, such as an outline with no attributes or tiles that carry
 only identifiers. Then `--single-colour "why"` records the reason as the style's description
@@ -491,7 +577,7 @@ and `glen:single_colour_reason`. An app that later adds the layer should read th
 rather than copy it.
 
 **A recipe job that overwrites a live collection** (a `*-publish-stac.yaml` that copies a
-ConfigMap file over `stac-collection.json`) would drop the styles, renders and thumbnail. Run
+ConfigMap file over `collection.json`) would drop the styles, renders and thumbnail. Run
 `scripts/stac-publish-guard.py` before each such `rclone copyto` (its docstring has the job
 snippet); it merges them back from the live collection.
 
@@ -512,22 +598,46 @@ scripts/thumbnail.py <collection-url> --out /tmp/thumbs   # writes thumbnail.png
 It draws the first default style (PMTiles, MapLibre in headless Chromium via Playwright) or
 the newest COG render (TiTiler `/cog/preview.png`, unscaled like the apps), and adds a
 `thumbnail` asset (`image/png`). The guard keeps a live thumbnail the new file lacks.
+
+In a job, without Chromium, use cng-datasets 0.16.0 instead. `cng-datasets vector-thumbnail
+--style <style json> --parquet <gpq> --output <png>` draws the style with GDAL. It applies each
+layer's `filter` and frames the drawn features, so a filtered-out placeholder does not widen the
+view. A COG's thumbnail comes with its render (`<cog stem>.thumbnail.png`, named in
+`render.json`). Either way, add the `thumbnail` asset yourself.
 `verify-stac.py` fails a thumbnail that is not an image and advises `thumbnail-missing`.
+
+## Portolan: deliberate divergences
+
+The catalog follows the Portolan profile (tracker #1061), and rashid runs advisory in CI.
+These findings are intentional. Do not "fix" them:
+
+- **`public-domain` licence** (PTL-LIC-001) for US federal works, and **`proprietary`** where
+  upstream grants nothing (PTL-LIC-003). Step 7 has the rules.
+- **One `default` style per PMTiles file**, so a collection with several files has several
+  defaults (PTL-VIZ-006).
+- **Ids with capitals or a dot** (PTL-COL-003), inherited from folder names such as
+  `overturemaps/2026-02-18.0/counties`: renaming the folder would move the data.
+- **A COG is styled through `renders`**, not a style file (PTL-VIZ-002). Portolan has not
+  defined raster style files yet (portolan-spec#41).
+- **The hex asset's href is a glob, and it has no checksum** (PTL-AST-012, PTL-AST-003),
+  raised in portolan-spec#278. Keep the asset beside the `partition:*` fields.
+- **Absolute asset hrefs** (PTL-LNK-006): the data does not live beside every collection.
+  `scripts/rashid-advisory.py` shims them locally.
 
 ## Step 6: Register in the parent sub-catalog
 
 **The STAC catalog is a TREE.** Datasets belong in their domain/bucket sub-catalog, not the root. Root `public-data/stac/catalog.json` only links top-level sub-catalogs (e.g. `public-high-seas`, `public-padus`, `public-census`).
 
 Before linking:
-1. Check for existing sub-catalog: `curl -s https://s3-west.nrp-nautilus.io/<bucket>/stac-collection.json | jq '.links[] | select(.rel=="child")'`
-2. Exists → add child link there.
-3. Brand-new bucket/domain → create bucket-level `stac-collection.json`, register children in it, then link that bucket-level collection from root.
+1. Check for existing sub-catalog: `curl -s https://s3-west.nrp-nautilus.io/<bucket>/catalog.json | jq '.links[] | select(.rel=="child")'`
+2. Exists → add a relative child link there (`./<path>/collection.json`).
+3. Brand-new bucket → create the bucket-level `catalog.json` (id = bucket minus `public-`), register children in it, then link it from root.
 
 ```bash
 # In the publish job, so the edit lands on the live file:
-rclone cat nrp:<bucket>/stac-collection.json > /tmp/parent.json
-# append {"rel": "child", "id": "...", "href": "...", "title": "..."} to /tmp/parent.json
-rclone copyto /tmp/parent.json nrp:<bucket>/stac-collection.json
+rclone cat nrp:<bucket>/catalog.json > /tmp/parent.json
+# append {"rel": "child", "href": "./<path>/collection.json", "type": "application/json", "title": "..."}
+rclone copyto /tmp/parent.json nrp:<bucket>/catalog.json
 ```
 
 Only touch the root when adding a **new** top-level sub-catalog.

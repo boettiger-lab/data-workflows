@@ -2,8 +2,8 @@
     "mcpServers": {
         "duckdb-geo": {
             "type": "http",
-            "url": "http://localhost:8000/mcp",
-            "headers": { "Authorization": "Bearer ${GEO_WORKFLOWS_MCP_TOKEN}" }
+            "url": "https://duckdb-mcp.nrp-nautilus.io/mcp",
+            "headersHelper": "printf '{\"Authorization\":\"Bearer %s\"}' \"${GEO_WORKFLOWS_MCP_TOKEN:-$(tr -d '\\n' < \"$HOME/.config/glen/geo-workflows-mcp-token\")}\""
         }
     }
 }

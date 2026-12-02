@@ -1,0 +1,81 @@
+# DEVIATION from generated output (#1104), applied by patch-private.py:
+#   - AWS_HTTPS 'true': s3.carlboettiger.info is https-only; profiles have no https key
+#   - setup-bucket removed: it sets public-read + CORS, never on a private bucket
+#   - RCLONE_S3_NO_CHECK_BUCKET=true: rclone's pre-upload CreateBucket is denied to a scoped key
+#     (no bucket-create right by design), which failed every upload (datasets#373)
+queue: cboettig
+jobSetId: regrid-ca-pmtiles-merge
+jobs:
+- namespace: armada-jobs
+  priorityClassName: armada-default
+  podSpec:
+    restartPolicy: Never
+    containers:
+    - name: pmtiles-merge
+      image: ghcr.io/boettiger-lab/datasets:latest
+      imagePullPolicy: Always
+      env:
+      - name: AWS_ACCESS_KEY_ID
+        valueFrom:
+          secretKeyRef:
+            name: private-parcels-rw
+            key: AWS_ACCESS_KEY_ID
+      - name: AWS_SECRET_ACCESS_KEY
+        valueFrom:
+          secretKeyRef:
+            name: private-parcels-rw
+            key: AWS_SECRET_ACCESS_KEY
+      - name: AWS_S3_ENDPOINT
+        value: s3.carlboettiger.info
+      - name: AWS_PUBLIC_ENDPOINT
+        value: s3.carlboettiger.info
+      - name: RCLONE_S3_NO_CHECK_BUCKET
+        value: 'true'
+      - name: AWS_HTTPS
+        value: 'true'
+      - name: AWS_VIRTUAL_HOSTING
+        value: 'FALSE'
+      - name: TMPDIR
+        value: /tmp
+      - name: BUCKET
+        value: private-parcels-data
+      - name: DATASET
+        value: regrid-ca
+      - name: DUCKDB_MEMORY_LIMIT
+        value: 13GiB
+      volumeMounts:
+      - name: rclone-config
+        mountPath: /root/.config/rclone
+        readOnly: true
+      command:
+      - bash
+      - -c
+      - "set -eo pipefail\nmkdir -p /tmp/parts\nrclone copy nrp:private-parcels-data/regrid-ca/pmtiles-parts/\
+        \ /tmp/parts/\n# Every index must have left its tiles or an .empty marker,\
+        \ and the overview\n# must be there; a merge of what happens to be present\
+        \ would publish a map\n# with holes (#83).\n# Only indexes 0..7 are joined,\
+        \ so leftovers of an earlier run cut\n# into a different number of parts cannot\
+        \ slip in.\nMISSING=0\nPARTS=\"\"\nfor i in $(seq 0 7); do\n  P=/tmp/parts/part-$(printf\
+        \ %05d $i)\n  if [ -f $P.pmtiles ]; then PARTS=\"$PARTS $P.pmtiles\"\n  elif\
+        \ [ ! -f $P.empty ]; then echo \"\u2717 missing part $i\"; MISSING=$((MISSING\
+        \ + 1)); fi\ndone\nif [ ! -f /tmp/parts/overview.pmtiles ]; then echo \"\u2717\
+        \ missing overview\"; MISSING=$((MISSING + 1)); fi\nif [ \"$MISSING\" -gt\
+        \ 0 ]; then echo \"\u2717 $MISSING of 9 PMTiles inputs missing; not merging.\"\
+        ; exit 1; fi\n# -pk keeps a merged tile over 500 KB. Without it tile-join\
+        \ drops the tile,\n# features and all, and still exits 0 (#83).\ntile-join\
+        \ -pk --force -o /tmp/$DATASET.pmtiles /tmp/parts/overview.pmtiles $PARTS\n\
+        cng-datasets pmtiles-check /tmp/$DATASET.pmtiles\nrclone copy /tmp/$DATASET.pmtiles\
+        \ nrp:private-parcels-data/\nrclone purge nrp:private-parcels-data/regrid-ca/pmtiles-parts\n"
+      resources:
+        requests:
+          cpu: '4'
+          memory: 16Gi
+          ephemeral-storage: 50Gi
+        limits:
+          cpu: '4'
+          memory: 16Gi
+          ephemeral-storage: 50Gi
+    volumes:
+    - name: rclone-config
+      secret:
+        secretName: rclone-config-private-parcels-rw

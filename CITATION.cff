@@ -12,8 +12,8 @@ authors:
   - family-names: Buhler
     given-names: Cassie
     affiliation: University of California, Berkeley
-repository-code: "https://github.com/boettiger-lab/data-workflows"
-url: "https://boettiger-lab.github.io/data-workflows/"
+repository-code: "https://github.com/SchmidtDSE/geo-workflows"
+url: "https://schmidtdse.github.io/geo-workflows/"
 abstract: >-
   Dataset processing workflows that turn disparate legacy and proprietary data
   into AI-ready, cloud-native data with rich STAC metadata — through an

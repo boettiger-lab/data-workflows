@@ -1,6 +1,42 @@
 """Build the forest-to-grass-shrub STAC collection (data-workflows #738)."""
 import json, sys
 
+
+def v2_classes(doc):
+    """Classification v2 (#761): a class's label goes to `title` and `name` becomes its slug,
+    with `-<value>` added where a label repeats. Same rule as
+    catalog/portolan/k8s/classes-761/fix_classes.py, so a rebuild keeps the published names."""
+    import re, unicodedata
+
+    def slug(s):
+        s = unicodedata.normalize("NFKD", str(s)).encode("ascii", "ignore").decode()
+        return re.sub(r"[^0-9a-z]+", "-", s.lower()).strip("-")
+
+    def fix(classes):
+        todo = [c for c in classes if isinstance(c, dict) and "title" not in c
+                and (c.get("name") or c.get("description"))]
+        taken = {c["name"] for c in classes if isinstance(c, dict) and "title" in c and c.get("name")}
+        labels = [c.get("name") or c["description"] for c in todo]
+        slugs = [slug(x) for x in labels]
+        for c, label, s in zip(todo, labels, slugs):
+            if not s or slugs.count(s) > 1 or s in taken:
+                s = f"{s}-{re.sub(r'[^0-9A-Za-z_-]', '-', str(c.get('value')))}".strip("-")
+            taken.add(s)
+            c["title"], c["name"] = label, s
+
+    def walk(o):
+        if isinstance(o, dict):
+            for k, v in o.items():
+                if k == "classification:classes" and isinstance(v, list):
+                    fix(v)
+                else:
+                    walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+    walk(doc)
+    return doc
+
 BASE = "https://s3-west.nrp-nautilus.io/public-land-cover/forest-to-grass-shrub"
 binary_created = sys.argv[1] if len(sys.argv) > 1 else "2026-10-02T21:11:20Z"
 # Last-Modified of the converted-pixels hex partitions (#738, added at review on #745).
@@ -115,7 +151,7 @@ Coverage is the western conterminous US, from about 124.7°W to 97.0°W and 25.8
 Source: Ilangakoon, N. (2026), Zenodo record 10.5281/zenodo.23045000, published 2026-09-29 with no edition label, accessed 2026-10-01. Raw files staged at s3://public-land-cover/raw/forest-to-grass-shrub/ (sha256): forest_to_grassshrub_binary.tif 56,867,440 bytes 86a7ca5f03936b41cfd89a0c3594ca6c76aed907e5b4df5076e7184d3d3f115a; forest_to_grassshrub_max_run_years.tif 580,895,176 bytes 84ecb2e10efd63a148db9d699834abe533eea4ddac7f61f99770109032f4b5da; forest_to_grassshrub_change_year.tif 96,972,304 bytes 8e0438efec9d36aee945673c9a7480591ab7f294923a54b38c009ed7f96bfaa5; forest_to_grassshrub_metadata.xml 20,836 bytes 463c5f7c8bd5d4a12889da051003f2dbb1238a7a2b22b075266626daa7be6d15. Licensed CC-BY-4.0."""
 
 stac = {
-    "type": "Collection", "stac_version": "1.0.0",
+    "type": "Collection", "stac_version": "1.1.0",
     "stac_extensions": [
         "https://stac-extensions.github.io/raster/v1.1.0/schema.json",
         "https://stac-extensions.github.io/classification/v2.0.0/schema.json",
@@ -152,4 +188,4 @@ stac = {
     ],
     "assets": assets,
 }
-json.dump(stac, open(sys.argv[2] if len(sys.argv) > 2 else "/dev/stdout", "w"), indent=2)
+json.dump(v2_classes(stac), open(sys.argv[2] if len(sys.argv) > 2 else "/dev/stdout", "w"), indent=2)

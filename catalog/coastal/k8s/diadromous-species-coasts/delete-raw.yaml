@@ -1,0 +1,30 @@
+# HAND-ROLLED: the generator has no cleanup step. Deletes the staged raw build cache
+# (raw/diadromous-species-coasts/) and the staging copies once the published collection passes
+# verify-stac.py; input sizes, SHA-256s and access date are in the STAC description (#1083).
+#   kubectl apply -n geo-workflows -f catalog/coastal/k8s/diadromous-species-coasts/delete-raw.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: diadromous-1083-delete-raw
+  namespace: geo-workflows
+  labels: {k8s-app: diadromous-1083-delete-raw}
+spec:
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 10800
+  template:
+    metadata: {labels: {k8s-app: diadromous-1083-delete-raw}}
+    spec:
+      restartPolicy: Never
+      activeDeadlineSeconds: 600
+      priorityClassName: opportunistic
+      containers:
+      - name: cleanup
+        image: ghcr.io/boettiger-lab/datasets:latest
+        volumeMounts:
+        - {name: rclone-config, mountPath: /root/.config/rclone, readOnly: true}
+        command: [bash, -c, "set -euo pipefail; rclone lsl nrp:public-coastal/raw/diadromous-species-coasts/; rclone purge nrp:public-coastal/raw/diadromous-species-coasts/; rclone purge nrp:public-coastal/diadromous-species-coasts/staging/ 2>/dev/null || true; echo OK"]
+        resources:
+          requests: {cpu: '1', memory: 512Mi}
+          limits:   {cpu: '1', memory: 512Mi}
+      volumes:
+      - {name: rclone-config, secret: {secretName: rclone-config}}
