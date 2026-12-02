@@ -6,7 +6,7 @@ project:
     Turn disparate legacy and proprietary data into AI-ready, cloud-native
     data with rich STAC metadata — through an AI-driven pipeline powered by
     cng-datasets and autoscaled on Kubernetes.
-  github: https://github.com/boettiger-lab/data-workflows
+  github: https://github.com/SchmidtDSE/geo-workflows
   license:
     content: CC-BY-4.0
     code: BSD-3-Clause
@@ -47,4 +47,4 @@ site:
       url: /catalog
   actions:
     - title: GitHub
-      url: https://github.com/boettiger-lab/data-workflows
+      url: https://github.com/SchmidtDSE/geo-workflows

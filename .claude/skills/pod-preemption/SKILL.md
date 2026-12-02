@@ -83,7 +83,7 @@ pipeline with an expected-OOM tier — dense partitions that fail at the normal 
 rerouted to a bigger companion job — produces exactly the same shape, which is also why such jobs
 carry a deliberately loose `maxFailedIndexes`.
 
-The GBIF 2026-09 consolidate (data-workflows [#662](https://github.com/boettiger-lab/data-workflows/issues/662#issuecomment-5753332199))
+The GBIF 2026-09 consolidate (data-workflows [#662](https://github.com/SchmidtDSE/geo-workflows/issues/662#issuecomment-5753332199))
 read `succeeded=114 failed=47 failedIndexes=4,12,15,19-21,34` — near-identical to the #564
 signature below, **same `failed=47`**. It was not preemption. Do not let that number pattern-match
 you into the wrong answer; it cost a session here exactly that.

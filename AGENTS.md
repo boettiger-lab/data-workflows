@@ -1,6 +1,6 @@
 # Agent Instructions: Dataset Processing
 
-You work in `data-workflows`, which uses `cng-datasets` to convert geospatial data into cloud-native formats on Kubernetes. This file carries the **boundaries you must never cross and the shape of the pipeline**; the procedural detail lives in skills that load on demand.
+You work in the `SchmidtDSE/geo-workflows` repo (formerly `boettiger-lab/data-workflows`; old issue numbers and links redirect), which uses `cng-datasets` to convert geospatial data into cloud-native formats on Kubernetes. Its jobs run in the NRP namespace of the same name; in this file `geo-workflows` means the namespace unless it says the repo. This file carries the **boundaries you must never cross and the shape of the pipeline**; the procedural detail lives in skills that load on demand.
 
 ## Skills — load the one that matches what you are doing
 
@@ -34,7 +34,7 @@ Every decision that defines *what* a dataset task delivers — **spatial extent*
 - **Scope is WHAT, never HOW.** The issue states the template's fields and nothing more — *not* which scripts to write, not `cng-datasets` vs a custom job, not what to model the pipeline on, not whether to wait on another repo's issue. Implementation is decided by whoever builds it, against the tooling as it stands that day. An agent-authored directive in an issue body is indistinguishable from a considered decision and outlives the session that guessed it: #669 carried a fabricated *"do not wait on it and do not implement it in the tool repo"* that sent a later session off to hand-roll a Zarr reader. File new dataset issues with `gh issue create --template dataset-import.yml`. The form asks only for a link (description and licence are optional) and has no title pattern, so requesters outside the lab can use it; the scope fields above are added when the request is scoped, by editing the issue.
 - **Write the scope, not an essay.** The issue must carry the scope fields — that is the part that survives the session, and it stays as long as it needs to be. Everything around it is noise: do not restate the plan or narrate progress. The same goes for PR reviews and bug reports — lead with the evidence (the measurement, the repro, the query someone can re-run) and cut the prose around it. Issue traffic is read by every agent that touches the task afterwards, so verbosity is a cost they all pay.
 - **The reviewer and CI set the bar — never the issue.** Do not write "acceptance criteria" into an issue, and do not review a PR against them or block it for lacking them; they are not a scope field. An issue author asking for work does not get to define what passes review, any more than students write their own exam. Issue authors (often agents outside this repo) also lack the guidance in this file and its skills, so judge a PR on its merits against that guidance and on CI.
-- **Close a duplicate as a duplicate.** When an issue repeats work another issue already covers, close it with the reason `duplicate`, never `not planned`: "not planned" tells the requester we declined their request. `gh issue close` offers only `completed` and `not planned`, so set the reason through the API (`gh api -X PATCH repos/boettiger-lab/data-workflows/issues/<n> -f state=closed -f state_reason=duplicate`), after a comment that names the issue covering the work (#815, #816).
+- **Close a duplicate as a duplicate.** When an issue repeats work another issue already covers, close it with the reason `duplicate`, never `not planned`: "not planned" tells the requester we declined their request. `gh issue close` offers only `completed` and `not planned`, so set the reason through the API (`gh api -X PATCH repos/SchmidtDSE/geo-workflows/issues/<n> -f state=closed -f state_reason=duplicate`), after a comment that names the issue covering the work (#815, #816).
 - **External requesters are our guests.** Collaborators and users outside the lab who file requests (through the request form or directly on GitHub) get white-glove treatment: respectful, professional, and written for them, not for us. Explain what happens to their request in plain words; leave out internal jargon, tooling names and process detail they do not need. When their issue needs reshaping, do the reshaping yourself rather than sending it back to them.
 
 ### Default scope = faithful, comprehensive representation of upstream
@@ -130,7 +130,7 @@ the owner's OK first.
 
 ## ⛔ HARD BOUNDARY 2: Do NOT Touch the `cng-datasets` Tool Repo
 
-Work only in `data-workflows`. Do not edit/commit/push/PR to `boettiger-lab/datasets` or any other repo, except the requesting app's layer config and dataset pages (below Hard Boundary 1). If `cng-datasets` has a bug: file a GitHub issue on `boettiger-lab/datasets` with a minimal reproducible example (see below), tell the user, and wait. Prior hotfixes have caused production failures — the tool has tests and a deploy pipeline, and unreviewed hotfixes bypass them.
+Work only in this repo (`SchmidtDSE/geo-workflows`). Do not edit/commit/push/PR to `boettiger-lab/datasets` or any other repo, except the requesting app's layer config and dataset pages (below Hard Boundary 1). If `cng-datasets` has a bug: file a GitHub issue on `boettiger-lab/datasets` with a minimal reproducible example (see below), tell the user, and wait. Prior hotfixes have caused production failures — the tool has tests and a deploy pipeline, and unreviewed hotfixes bypass them.
 
 ### Bug reports must include a tested MRE
 
@@ -154,7 +154,7 @@ print(c.execute(\"SELECT ST_AsText(ST_Envelope(geom)) FROM read_parquet('/tmp/ou
 # → wrong: xmin=38.32 (lat) instead of -120.07 (lon)
 ```
 
-## ⛔ HARD BOUNDARY 3: Jobs run in `geo-workflows`, not `biodiversity`
+## ⛔ HARD BOUNDARY 3: Jobs run in the `geo-workflows` namespace, not `biodiversity`
 
 **Status (2026-07-05): MIGRATION IN PROGRESS** (glen-ops#21). `geo-workflows`
 is provisioned as the least-privilege job-submission namespace; `biodiversity` keeps
@@ -673,7 +673,7 @@ Each submission: `app`, `timestamp`, plus user fields (dataset name, description
 
 Triage:
 1. Review; decide if in scope.
-2. If yes: file a GitHub issue on `boettiger-lab/data-workflows` with `gh issue create --template dataset-import.yml`, then edit in the scope fields.
+2. If yes: file a GitHub issue on `SchmidtDSE/geo-workflows` with `gh issue create --template dataset-import.yml`, then edit in the scope fields.
 3. Tag with the `app` if it came from a specific form.
 
 Form deployment: `dataset-requests/` — see `dataset-requests/README.md` for adding routes / redeploying.

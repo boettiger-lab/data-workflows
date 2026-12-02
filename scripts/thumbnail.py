@@ -40,7 +40,7 @@ TITILER = os.environ.get("TITILER_URL", "https://titiler.nrp-nautilus.io")
 MAPLIBRE = "https://unpkg.com/maplibre-gl@5.23.0/dist"
 PMTILES = "https://unpkg.com/pmtiles@3.2.1/dist/pmtiles.js"
 BACKGROUND = "#f4f4f2"
-UA = {"User-Agent": "data-workflows-thumbnail"}
+UA = {"User-Agent": "geo-workflows-thumbnail"}
 
 
 def fetch(url: str) -> bytes:

@@ -27,7 +27,7 @@ spec:
             - sh
             - -c
             - |
-              git clone --depth 1 https://github.com/boettiger-lab/data-workflows.git /tmp/repo
+              git clone --depth 1 https://github.com/SchmidtDSE/geo-workflows.git /tmp/repo
               cp -r /tmp/repo/dataset-requests/app/. /app/
           volumeMounts:
             - name: app-code

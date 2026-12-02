@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-PreToolUse safety guard — Claude Code, boettiger-lab/data-workflows.
+PreToolUse safety guard — Claude Code, SchmidtDSE/geo-workflows.
 
 Blocks (exit 2) destructive Bash commands that target RECOVERY COPIES (the MinIO
 backup / source.coop mirror) or are catastrophic at the cluster/bucket level.
@@ -40,7 +40,7 @@ def has(pattern):
 
 def block(reason):
     sys.stderr.write(
-        "BLOCKED by data-workflows safety hook: %s.\n"
+        "BLOCKED by geo-workflows safety hook: %s.\n"
         "Protects recovery copies / cluster from accidental destruction "
         "(geo-agent-ops/DATA_WORKFLOWS_HARDENING.md).\n"
         "If intentional, run it directly in a terminal outside Claude.\n" % reason
