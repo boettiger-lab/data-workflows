@@ -1,0 +1,68 @@
+# HAND-ROLLED: swaps staged tables in and edits the live collection; the generator does neither (#1083).
+# Publishes the layer rebuilt from J. C. F. Chan's corrected list (rebuild-chan.yaml): replaces
+# iucn/species/hex/, iucn/richness/hex/ and species.csv with diadromous-species-coasts/staging-chan/,
+# then rewrites collection.json (set_chan_stac.py, through the publish guard) and README.md.
+# Run only when publishing is allowed (glen-benchmark freezes).
+#   kubectl create configmap diadromous-1083-chan-stac -n geo-workflows \
+#     --from-file=set_chan_stac.py=catalog/coastal/k8s/diadromous-species-coasts/set_chan_stac.py --dry-run=client -o yaml | kubectl apply -f -
+#   kubectl apply -n geo-workflows -f catalog/coastal/k8s/diadromous-species-coasts/publish-chan.yaml
+apiVersion: batch/v1
+kind: Job
+metadata: {name: diadromous-1083-publish-chan, namespace: geo-workflows, labels: {k8s-app: diadromous-1083-publish-chan}}
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 86400
+  template:
+    metadata: {labels: {k8s-app: diadromous-1083-publish-chan}}
+    spec:
+      restartPolicy: Never
+      activeDeadlineSeconds: 1800
+      priorityClassName: opportunistic
+      containers:
+      - name: publish
+        image: ghcr.io/boettiger-lab/datasets:latest
+        imagePullPolicy: Always
+        volumeMounts:
+        - {name: rclone-config, mountPath: /root/.config/rclone, readOnly: true}
+        - {name: script, mountPath: /script, readOnly: true}
+        command:
+        - bash
+        - -c
+        - |-
+          set -euo pipefail
+          R="--retries 10 --low-level-retries 20 --retries-sleep 20s"
+          B=nrp:public-coastal/diadromous-species-coasts
+          test "$(rclone lsf -R --files-only $B/staging-chan/iucn/ | wc -l)" -gt 100 || { echo "staging-chan missing"; exit 1; }
+          rclone lsf $B/staging-chan/species.csv | grep -q species.csv
+          for t in species richness; do
+            # sync, not purge-then-copy: the live table stays readable throughout, and a preempted
+            # pod leaves it whole for the retry rather than half-copied
+            rclone sync $B/staging-chan/iucn/$t/hex/ $B/iucn/$t/hex/ $R
+            echo "$t: $(rclone lsf -R --files-only $B/iucn/$t/hex/ | wc -l) files"
+          done
+          rclone copyto $B/staging-chan/species.csv $B/species.csv $R
+          curl -fsSL https://raw.githubusercontent.com/SchmidtDSE/geo-workflows/main/scripts/stac-publish-guard.py -o /tmp/guard.py
+          rclone cat $B/collection.json > /tmp/live.json
+          cp /tmp/live.json /tmp/c.json
+          # set_chan_stac.py edits text in place and cannot run twice: a rerun (one fixed the null
+          # sci_name on 2026-12-03) swaps the data and leaves the already-edited collection alone
+          if grep -q '"JC comments"' /tmp/live.json; then echo "collection already edited; data swapped only"; echo OK; exit 0; fi
+          python3 /script/set_chan_stac.py /tmp/c.json "$(date -u +%FT%TZ)"
+          python3 /tmp/guard.py /tmp/c.json /tmp/live.json
+          python3 - <<'PY'
+          import json
+          c = json.load(open("/tmp/c.json"))
+          rows = "\n".join(f"| `{x['name']}` | {x.get('description', '')} |" for x in c["table:columns"])
+          files = "\n".join(f"| `{a['href']}` | {a['title']} |" for a in c["assets"].values())
+          open("/tmp/README.md", "w").write(f"# {c['title']}\n\n{c['description']}\n\n## Files\n\n| File | Contents |\n|---|---|\n{files}\n\n"
+                                            f"## Columns\n\n| Column | Description |\n|---|---|\n{rows}\n")
+          PY
+          rclone copyto /tmp/c.json $B/collection.json $R
+          rclone copyto /tmp/README.md $B/README.md $R
+          echo OK
+        resources:
+          requests: {cpu: '1', memory: 1Gi, ephemeral-storage: 1Gi}
+          limits:   {cpu: '1', memory: 1Gi, ephemeral-storage: 1Gi}
+      volumes:
+      - {name: rclone-config, secret: {secretName: rclone-config}}
+      - {name: script, configMap: {name: diadromous-1083-chan-stac}}
