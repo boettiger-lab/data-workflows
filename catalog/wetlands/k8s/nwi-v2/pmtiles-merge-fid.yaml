@@ -1,8 +1,10 @@
+# Rerun 2026-12-03 for #1111: reads the deduplicated nwi-v2.parquet, so each wetland is tiled once; writes to
+# nwi-v2-state-tiles-1111/ and staging/nwi-v2-1111.pmtiles so no tile from the earlier build can be merged in.
 # Merge the _cng_fid tiles (per-state-pmtiles-fid.yaml + mn-split-pmtiles-fid.yaml,
 # 54 files) into a staged national PMTiles. Then, after checking the staged
 # footer lists _cng_fid:
 #   rclone copyto nrp:public-wetlands/nwi-v2.pmtiles nrp:public-wetlands/staging/nwi-v2-nofid-backup.pmtiles
-#   rclone copyto nrp:public-wetlands/staging/nwi-v2-fid.pmtiles nrp:public-wetlands/nwi-v2.pmtiles
+#   rclone copyto nrp:public-wetlands/staging/nwi-v2-1111.pmtiles nrp:public-wetlands/nwi-v2.pmtiles
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -19,6 +21,7 @@ spec:
         k8s-app: nwi-v2-pmtiles-merge-fid
     spec:
       restartPolicy: Never
+      priorityClassName: opportunistic  # pods mostly under an hour; preempted indexes retry (#1111)
       affinity:
         nodeAffinity:
           requiredDuringSchedulingIgnoredDuringExecution:
@@ -37,8 +40,9 @@ spec:
           set -e
           mkdir -p /tmp/state-tiles
           # Pull the 50 per-state + 4 Minnesota-part PMTiles
-          rclone copy nrp:public-wetlands/nwi-v2-state-tiles-fid/ /tmp/state-tiles/ -v
+          rclone copy nrp:public-wetlands/nwi-v2-state-tiles-1111/ /tmp/state-tiles/ -v
           ls -lh /tmp/state-tiles/
+          n=$(ls /tmp/state-tiles/*.pmtiles | wc -l); [ "$n" -eq 54 ] || { echo "expected 54 tiles (50 states + MN-0..3), found $n"; exit 1; }
 
           # All inputs share the layer name "nwi-v2". -pk: don't drop combined
           # tiles over 500K (state borders, the overlapping MN parts); the default
@@ -46,7 +50,7 @@ spec:
           tile-join -pk -o /tmp/nwi-v2.pmtiles -f /tmp/state-tiles/*.pmtiles
 
           ls -lh /tmp/nwi-v2.pmtiles
-          rclone copyto /tmp/nwi-v2.pmtiles nrp:public-wetlands/staging/nwi-v2-fid.pmtiles -v
+          rclone copyto /tmp/nwi-v2.pmtiles nrp:public-wetlands/staging/nwi-v2-1111.pmtiles -v
           rm -rf /tmp/state-tiles /tmp/nwi-v2.pmtiles
           echo "=== Merge complete ==="
         env:

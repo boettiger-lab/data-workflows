@@ -1,10 +1,12 @@
+# Rerun 2026-12-03 for #1111: reads the deduplicated nwi-v2.parquet, so each wetland is tiled once; writes to
+# nwi-v2-state-tiles-1111/ and staging/nwi-v2-1111.pmtiles so no tile from the earlier build can be merged in.
 # Per-state NWI PMTiles rebuilt from the national nwi-v2.parquet so tiles carry
 # _cng_fid (the original per-state-pmtiles.yaml read the raw per-state files,
 # which predate add-id.yaml, so the published tiles had no _cng_fid).
 # The national parquet is sorted by state_code, so the per-state filter prunes
 # row groups. Minnesota is excluded: in one piece it thins low zooms for hours,
 # so mn-split-pmtiles-fid.yaml tiles it as 4 parts. Both jobs write to
-# nwi-v2-state-tiles-fid/ (50 states + MN-0..3); then run pmtiles-merge-fid.yaml.
+# nwi-v2-state-tiles-1111/ (50 states + MN-0..3); then run pmtiles-merge-fid.yaml.
 apiVersion: batch/v1
 kind: Job
 metadata:
@@ -25,6 +27,7 @@ spec:
         k8s-app: nwi-v2-state-tiles-fid
     spec:
       restartPolicy: Never
+      priorityClassName: opportunistic  # pods mostly under an hour; preempted indexes retry (#1111)
       activeDeadlineSeconds: 14400
       affinity:
         nodeAffinity:
@@ -95,7 +98,7 @@ spec:
               --force "$JSONL"
           ls -lh "$PMTILES"
 
-          rclone copyto "$PMTILES" "nrp:public-wetlands/nwi-v2-state-tiles-fid/${ST}.pmtiles" -v
+          rclone copyto "$PMTILES" "nrp:public-wetlands/nwi-v2-state-tiles-1111/${ST}.pmtiles" -v
           rm -f "$JSONL" "$PMTILES"
           echo "=== Done state: $ST ==="
         env:
