@@ -2,7 +2,7 @@
 # Publish census-2026 school district collections (#1114). Runs in the publish job; args are layers.
 # For each layer: default style and thumbnail (cng-datasets), source checksums beside the data,
 # README and AGENTS.md, the collection through the publish guard, and a child link in
-# public-census/catalog.json through the guard.
+# public-census/catalog.json, each through stac-publish-guard (mounted as /in/guard.py).
 set -euo pipefail
 B=public-census
 declare -A COL=([unsd]="" [elsd]=HIGRADE [scsd]=LOGRADE)
