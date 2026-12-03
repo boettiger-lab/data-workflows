@@ -24,8 +24,8 @@ for l in "$@"; do
   fi
   cng-datasets vector-thumbnail --style "$style" --parquet s3://$B/$p.parquet --output s3://$B/$p/thumbnail.png
   rclone copyto nrp:$B/raw/census-2026/school-districts/$l/SHA256SUMS nrp:$B/$p/source-SHA256SUMS.txt --retries 6
-  rclone copyto /in/$l.README.md nrp:$B/$p/README.md --retries 6
-  rclone copyto /in/AGENTS.md nrp:$B/$p/AGENTS.md --retries 6
+  rclone copyto -L /in/$l.README.md nrp:$B/$p/README.md --retries 6
+  rclone copyto -L /in/AGENTS.md nrp:$B/$p/AGENTS.md --retries 6
   rclone cat nrp:$B/$p/collection.json > /tmp/live.json 2>/dev/null || : > /tmp/live.json
   python3 /in/guard.py /tmp/c.json /tmp/live.json
   rclone copyto /tmp/c.json nrp:$B/$p/collection.json --retries 6
