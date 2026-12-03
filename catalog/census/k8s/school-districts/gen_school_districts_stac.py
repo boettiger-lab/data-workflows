@@ -218,7 +218,10 @@ def collection(layer, cfg, st, raw):
                     f"One row per (district, H3 resolution 11 cell): {st['hex_rows']:,} rows over "
                     f"{st['hex_cells']:,} distinct cells, with parent cells at resolutions 10, 9, 8 "
                     "and 0 for joining to coarser data. A cell is assigned to the district that "
-                    "contains its centre. Every attribute of a district, ALAND and AWATER included, "
+                    "contains its centre." + (
+                        f" Where upstream boundaries overlap slightly, {st['hex_rows'] - st['hex_cells']:,} "
+                        "cells belong to two districts, so count distinct h11 for area."
+                        if st["hex_rows"] > st["hex_cells"] else "") + " Every attribute of a district, ALAND and AWATER included, "
                     "is repeated on every cell the district covers, so deduplicate by _cng_fid or "
                     "GEOID before summing them.\n\n"
                     "```sql\n-- district land area, once per district\n"
