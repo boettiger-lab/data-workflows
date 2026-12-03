@@ -188,7 +188,7 @@ def main(chan_csv, out, cells=True):
         by_key = min((by_sci[n] for n in syn), default=None)
         s["iucn_id"] = by_name or by_acc or by_key
         s["iucn_how"] = "name" if by_name else "accepted name" if by_acc else "iucn synonym" if by_key else None
-        s["iucn_name"] = next((n for n, i in iucn if i == s["iucn_id"]), None) if s["iucn_id"] else None
+        s["iucn_name"] = next((n for i, n in iucn if i == s["iucn_id"]), None) if s["iucn_id"] else None
 
     # one row per IUCN id: taxon and life-history group from the first list name (as before)
     ids = {}
