@@ -44,6 +44,9 @@ spec:
           curl -fsSL https://raw.githubusercontent.com/SchmidtDSE/geo-workflows/main/scripts/stac-publish-guard.py -o /tmp/guard.py
           rclone cat $B/collection.json > /tmp/live.json
           cp /tmp/live.json /tmp/c.json
+          # set_chan_stac.py edits text in place and cannot run twice: a rerun (one fixed the null
+          # sci_name on 2026-12-03) swaps the data and leaves the already-edited collection alone
+          if grep -q '"JC comments"' /tmp/live.json; then echo "collection already edited; data swapped only"; echo OK; exit 0; fi
           python3 /script/set_chan_stac.py /tmp/c.json "$(date -u +%FT%TZ)"
           python3 /tmp/guard.py /tmp/c.json /tmp/live.json
           python3 - <<'PY'
