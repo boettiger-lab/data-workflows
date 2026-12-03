@@ -1,3 +1,5 @@
+# Rerun 2026-12-03 for #1111: reads the deduplicated nwi-v2.parquet, so each wetland is tiled once; writes to
+# nwi-v2-state-tiles-1111/ and staging/nwi-v2-1111.pmtiles so no tile from the earlier build can be merged in.
 # Minnesota NWI PMTiles, split 4 ways by _cng_fid % 4. Interleaved parts each
 # carry a quarter of the density per tile, so tippecanoe does far less low-zoom
 # thinning (~14 min vs >100 min for MN in one piece). Writes MN-0..3.pmtiles
@@ -23,6 +25,7 @@ spec:
         k8s-app: nwi-v2-mn-split
     spec:
       restartPolicy: Never
+      priorityClassName: opportunistic  # pods mostly under an hour; preempted indexes retry (#1111)
       activeDeadlineSeconds: 14400
       affinity:
         nodeAffinity:
@@ -90,7 +93,7 @@ spec:
               --force "$JSONL"
           ls -lh "$PMTILES"
 
-          rclone copyto "$PMTILES" "nrp:public-wetlands/nwi-v2-state-tiles-fid/${ST}-${PART}.pmtiles" -v
+          rclone copyto "$PMTILES" "nrp:public-wetlands/nwi-v2-state-tiles-1111/${ST}-${PART}.pmtiles" -v
           rm -f "$JSONL" "$PMTILES"
           echo "=== Done state: $ST ==="
         env:
