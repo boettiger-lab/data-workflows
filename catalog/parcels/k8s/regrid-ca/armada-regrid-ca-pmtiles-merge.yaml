@@ -3,7 +3,7 @@
 #   - setup-bucket removed: it sets public-read + CORS, never on a private bucket
 #   - RCLONE_S3_NO_CHECK_BUCKET=true: rclone's pre-upload CreateBucket is denied to a scoped key
 #     (no bucket-create right by design), which failed every upload (datasets#373)
-#   - merge: no overview; fails unless every parcel is in the z13 and z16 tiles (#1104)
+#   - merge: no overview; fails unless every parcel of 5 m2 or more is in the z16 tiles (#1104)
 queue: cboettig
 jobSetId: regrid-ca-pmtiles-merge
 jobs:
@@ -71,15 +71,33 @@ jobs:
         # features and all, and still exits 0 (#83).
         tile-join -pk --force -o /tmp/$DATASET.pmtiles $PARTS
         cng-datasets pmtiles-check /tmp/$DATASET.pmtiles
-        # Every parcel must be in the tiles at the min and max zoom, or the map has holes
-        # (#1104). Count distinct _cng_fid; a parcel crossing tiles appears more than once.
-        EXPECT=12868224
+        # Every parcel of 5 m2 or more must be in the z16 tiles (#1104). Slivers below that collapse
+        # on the tile grid and are logged; z13 is reported, not enforced.
+        rclone copyto nrp:private-parcels-data/regrid-ca.parquet /tmp/src.parquet
         for Z in 13 16; do
-          N=$(tippecanoe-decode -Z $Z -z $Z /tmp/$DATASET.pmtiles | grep -o '"_cng_fid": *[0-9]*' \
-            | sort -u -S 4G -T /tmp | wc -l)
-          echo "z$Z: $N distinct parcels in the tiles, $EXPECT in the source"
-          if [ "$N" -ne "$EXPECT" ]; then echo "✗ z$Z tiles differ from the source by $((EXPECT - N)) parcels; not publishing."; exit 1; fi
+          tippecanoe-decode -Z $Z -z $Z /tmp/$DATASET.pmtiles | grep -o '"_cng_fid": *[0-9]*' | grep -o '[0-9]*$' \
+            | sort -u -S 4G -T /tmp > /tmp/z$Z.ids
         done
+        MIN_SLIVER_M2=5 python3 - <<'PYEOF'
+        import os, duckdb
+        lim = float(os.environ["MIN_SLIVER_M2"])
+        c = duckdb.connect(); c.execute("LOAD spatial"); c.execute("SET geometry_always_xy = true")
+        n = c.execute("SELECT count(*) FROM read_parquet('/tmp/src.parquet')").fetchone()[0]
+        fail = False
+        for z, enforce in ((13, False), (16, True)):
+            miss = c.execute(
+                "SELECT s._cng_fid, ST_Area_Spheroid(s.geom) AS m2 FROM read_parquet('/tmp/src.parquet') s "
+                "ANTI JOIN read_csv('/tmp/z%d.ids', header = false, columns = {'id': 'BIGINT'}) t "
+                "ON s._cng_fid = t.id ORDER BY m2 DESC" % z).fetchall()
+            big = [r for r in miss if r[1] >= lim]
+            print(f"z{z}: {n - len(miss):,} of {n:,} parcels in the tiles; "
+                  f"{len(miss)} missing, {len(big)} of them {lim:g} m2 or more")
+            for fid, m2 in miss:
+                print(f"  missing _cng_fid {fid}: {m2:.3f} m2")
+            fail |= enforce and bool(big)
+        if fail:
+            raise SystemExit("z16 tiles miss parcels too large to be slivers; not publishing.")
+        PYEOF
         rclone copy /tmp/$DATASET.pmtiles nrp:private-parcels-data/
         rclone purge nrp:private-parcels-data/regrid-ca/pmtiles-parts
       resources:

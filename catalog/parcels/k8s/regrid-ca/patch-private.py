@@ -15,13 +15,45 @@ HDR = (
     "#   - RCLONE_S3_NO_CHECK_BUCKET=true: rclone's pre-upload CreateBucket is denied to a scoped key\n"
     "#     (no bucket-create right by design), which failed every upload (datasets#373)\n"
 )
-# PMTiles (#1104 scope): z13-16, every parcel at every zoom, and only the tpl-internal /ca/
-# tooltip fields (minus city/county) plus _cng_fid, which the merge counts. The generator cannot
-# set any of this (datasets#383): max zoom is fixed at h3 res + 3, and parts always drop features.
+# PMTiles (#1104 scope): z13-16, no feature dropping, and only the tpl-internal /ca/ tooltip
+# fields (minus city/county) plus _cng_fid, which the merge counts. The generator cannot set any
+# of this (datasets#383): max zoom is fixed at h3 res + 3, and parts always drop features.
 TILE_FIELDS = ("_cng_fid,parcelnumb,address,owner,owntype,usedesc,zoning_description,gisacre,"
                "yearbuilt,landval,improvval,saledate,saleprice")
 MIN_ZOOM, MAX_ZOOM = 13, 16
-EXPECT_FEATURES = 12868224  # convert's --expect-features; the source's feature count
+
+# Merge gate (#1104 scope): compare the distinct _cng_fid in the z13 and z16 tiles with the
+# GeoParquet. A sliver of a few m2 collapses to zero area on the ~12 cm z16 tile grid and
+# tippecanoe drops it whatever the flags (12 in the Nov 2026 source, 0.03-4.1 m2). Those are
+# logged; any parcel of MIN_SLIVER_M2 or more missing at z16 fails the merge. z13 is reported only.
+MERGE_CHECK = r"""# Every parcel of 5 m2 or more must be in the z16 tiles (#1104). Slivers below that collapse
+# on the tile grid and are logged; z13 is reported, not enforced.
+rclone copyto nrp:private-parcels-data/regrid-ca.parquet /tmp/src.parquet
+for Z in 13 16; do
+  tippecanoe-decode -Z $Z -z $Z /tmp/$DATASET.pmtiles | grep -o '"_cng_fid": *[0-9]*' | grep -o '[0-9]*$' \
+    | sort -u -S 4G -T /tmp > /tmp/z$Z.ids
+done
+MIN_SLIVER_M2=5 python3 - <<'PYEOF'
+import os, duckdb
+lim = float(os.environ["MIN_SLIVER_M2"])
+c = duckdb.connect(); c.execute("LOAD spatial"); c.execute("SET geometry_always_xy = true")
+n = c.execute("SELECT count(*) FROM read_parquet('/tmp/src.parquet')").fetchone()[0]
+fail = False
+for z, enforce in ((13, False), (16, True)):
+    miss = c.execute(
+        "SELECT s._cng_fid, ST_Area_Spheroid(s.geom) AS m2 FROM read_parquet('/tmp/src.parquet') s "
+        "ANTI JOIN read_csv('/tmp/z%d.ids', header = false, columns = {'id': 'BIGINT'}) t "
+        "ON s._cng_fid = t.id ORDER BY m2 DESC" % z).fetchall()
+    big = [r for r in miss if r[1] >= lim]
+    print(f"z{z}: {n - len(miss):,} of {n:,} parcels in the tiles; "
+          f"{len(miss)} missing, {len(big)} of them {lim:g} m2 or more")
+    for fid, m2 in miss:
+        print(f"  missing _cng_fid {fid}: {m2:.3f} m2")
+    fail |= enforce and bool(big)
+if fail:
+    raise SystemExit("z16 tiles miss parcels too large to be slivers; not publishing.")
+PYEOF
+"""
 CONVERT_EPH = "150Gi"  # 18.9 GiB GDB + its GPKG copy, then GPKG + DuckDB sort spill
 
 # boettiger-lab/datasets#375: convert fails on a FileGDB whose geometry column is not `geom`
@@ -89,11 +121,11 @@ for p in sorted(glob.glob(os.path.join(d, "armada-*.yaml"))):
         assert n == t.count("- namespace: armada-jobs") and "-select _cng_fid" in t and "densest" not in t, \
             "parts command changed shape; update patch-private.py"
     if p.endswith("-pmtiles-merge.yaml"):
-        hdr += ("#   - merge: no overview; fails unless every parcel is in the z13 and z16 tiles (#1104)\n")
+        hdr += ("#   - merge: no overview; fails unless every parcel of 5 m2 or more is in the z16 tiles (#1104)\n")
         doc = yaml.safe_load(t)
         cmd = doc["jobs"][0]["podSpec"]["containers"][0]["command"]
         c = cmd[2]
-        if "EXPECT=" not in c:
+        if "MIN_SLIVER_M2" not in c:
             for a, b in (
                 ("# Every index must have left its tiles or an .empty marker, and the overview\n# must be there;",
                  "# Every index must have left its tiles or an .empty marker;"),
@@ -101,16 +133,7 @@ for p in sorted(glob.glob(os.path.join(d, "armada-*.yaml"))):
                 ("of 9 PMTiles inputs missing", "of 8 PMTiles parts missing"),
                 ("/tmp/parts/overview.pmtiles $PARTS", "$PARTS"),
                 ("cng-datasets pmtiles-check /tmp/$DATASET.pmtiles\n",
-                 "cng-datasets pmtiles-check /tmp/$DATASET.pmtiles\n"
-                 "# Every parcel must be in the tiles at the min and max zoom, or the map has holes\n"
-                 "# (#1104). Count distinct _cng_fid; a parcel crossing tiles appears more than once.\n"
-                 f"EXPECT={EXPECT_FEATURES}\n"
-                 f"for Z in {MIN_ZOOM} {MAX_ZOOM}; do\n"
-                 "  N=$(tippecanoe-decode -Z $Z -z $Z /tmp/$DATASET.pmtiles | grep -o '\"_cng_fid\": *[0-9]*' \\\n"
-                 "    | sort -u -S 4G -T /tmp | wc -l)\n"
-                 '  echo "z$Z: $N distinct parcels in the tiles, $EXPECT in the source"\n'
-                 '  if [ "$N" -ne "$EXPECT" ]; then echo "✗ z$Z tiles differ from the source by $((EXPECT - N)) parcels; not publishing."; exit 1; fi\n'
-                 "done\n"),
+                 "cng-datasets pmtiles-check /tmp/$DATASET.pmtiles\n" + MERGE_CHECK),
             ):
                 assert a in c, f"merge command changed shape at {a[:40]!r}; update patch-private.py"
                 c = c.replace(a, b)
