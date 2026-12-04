@@ -1,0 +1,45 @@
+# HAND-ROLLED: the generator does not stage raw (#1121). Downloads CDFW BIOS ds672 (the WCB
+# approved projects file geodatabase), records its SHA-256, and stages the zip and the unzipped
+# .gdb under public-tpl/raw/wcb-approved-projects/ for the convert step.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: wcb-stage-raw-1121
+  namespace: geo-workflows
+  labels: {k8s-app: wcb-stage-raw-1121}
+spec:
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 10800
+  template:
+    metadata: {labels: {k8s-app: wcb-stage-raw-1121}}
+    spec:
+      restartPolicy: Never
+      activeDeadlineSeconds: 1800
+      priorityClassName: opportunistic
+      containers:
+      - name: stage
+        image: ghcr.io/boettiger-lab/datasets:0.22.1
+        volumeMounts:
+        - {name: rclone-config, mountPath: /root/.config/rclone, readOnly: true}
+        command:
+        - bash
+        - -c
+        - |-
+          set -euo pipefail
+          cd /tmp
+          curl -fsSL --retry 5 -D headers.txt -o ds672.zip \
+            https://filelib.wildlife.ca.gov/Public/BDB/GIS/BIOS/Public_Datasets/600_699/ds672.zip
+          grep -i '^last-modified' headers.txt || true
+          sha256sum ds672.zip | tee ds672.zip.sha256
+          unzip -q ds672.zip
+          ogrinfo -ro -so ds672.gdb ds672 | grep 'Feature Count'
+          D=nrp:public-tpl/raw/wcb-approved-projects
+          rclone copyto ds672.zip $D/ds672.zip --s3-no-check-bucket
+          rclone copyto ds672.zip.sha256 $D/ds672.zip.sha256 --s3-no-check-bucket
+          rclone copy ds672.gdb $D/ds672.gdb --s3-no-check-bucket
+          rclone ls $D | wc -l
+        resources:
+          requests: {cpu: '1', memory: 1Gi, ephemeral-storage: 2Gi}
+          limits:   {cpu: '1', memory: 1Gi, ephemeral-storage: 2Gi}
+      volumes:
+      - {name: rclone-config, secret: {secretName: rclone-config}}

@@ -1,0 +1,51 @@
+# HAND-ROLLED: cng-datasets has no step that derives tables from a published hex (#1121).
+# Groups WCB board actions on the same land and crosswalks the groups to Almanac sites
+# (wcb_land.py has the rule). Reads the published WCB and Almanac outputs; with UPLOAD=1
+# writes land.parquet and almanac-crosswalk.parquet under public-tpl/wcb-approved-projects/.
+#   kubectl create configmap wcb-land-1121 -n geo-workflows --from-file=wcb_land.py \
+#     --dry-run=client -o yaml | kubectl apply -f -
+#   sed 's/UPLOAD_VALUE/1/' wcb-land.yaml | kubectl apply -n geo-workflows -f -   # 0 = dry run
+apiVersion: batch/v1
+kind: Job
+metadata:
+  generateName: wcb-land-1121-
+  namespace: geo-workflows
+  labels: {k8s-app: wcb-land-1121}
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 10800
+  template:
+    metadata: {labels: {k8s-app: wcb-land-1121}}
+    spec:
+      restartPolicy: Never
+      activeDeadlineSeconds: 3000
+      priorityClassName: opportunistic
+      containers:
+      - name: land
+        image: ghcr.io/boettiger-lab/datasets:0.22.1
+        env:
+        - {name: UPLOAD, value: "UPLOAD_VALUE"}
+        - name: AWS_ACCESS_KEY_ID
+          valueFrom: {secretKeyRef: {name: aws, key: AWS_ACCESS_KEY_ID}}
+        - name: AWS_SECRET_ACCESS_KEY
+          valueFrom: {secretKeyRef: {name: aws, key: AWS_SECRET_ACCESS_KEY}}
+        volumeMounts:
+        - {name: rclone-config, mountPath: /root/.config/rclone, readOnly: true}
+        - {name: script, mountPath: /in, readOnly: true}
+        command:
+        - bash
+        - -c
+        - |-
+          set -euo pipefail
+          python3 /in/wcb_land.py /tmp/out
+          if [ "$UPLOAD" = 1 ]; then
+            for f in land.parquet almanac-crosswalk.parquet; do
+              rclone copyto /tmp/out/$f nrp:public-tpl/wcb-approved-projects/$f --s3-no-check-bucket -v
+            done
+          fi
+        resources:
+          requests: {cpu: '2', memory: 6Gi, ephemeral-storage: 4Gi}
+          limits:   {cpu: '2', memory: 6Gi, ephemeral-storage: 4Gi}
+      volumes:
+      - {name: rclone-config, secret: {secretName: rclone-config}}
+      - {name: script, configMap: {name: wcb-land-1121}}
