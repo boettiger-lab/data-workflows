@@ -1,6 +1,6 @@
 # Auto-generated ConfigMap containing job definitions
 # Generated from: wcb-approved-projects-setup-bucket.yaml, wcb-approved-projects-convert.yaml, wcb-approved-projects-pmtiles.yaml, wcb-approved-projects-hex.yaml, wcb-approved-projects-repartition.yaml
-# Generation command: cng-datasets workflow --dataset wcb-approved-projects --source-url https://s3-west.nrp-nautilus.io/public-tpl/raw/wcb-approved-projects/ds672.gdb --layer ds672 --bucket public-tpl --namespace geo-workflows --h3-resolution 10 --parent-resolutions 9,8,0 --polyfill overlap --cells-per-chunk 5000000 --row-group-size 2000 --expect-features 3973 --output-dir catalog/wcb-approved-projects/k8s/wcb-refresh-1121
+# Generation command: cng-datasets workflow --dataset wcb-approved-projects --source-url s3://public-tpl/raw/wcb-approved-projects/ds672.gdb --layer ds672 --bucket public-tpl --namespace geo-workflows --h3-resolution 10 --parent-resolutions 9,8,0 --polyfill overlap --cells-per-chunk 5000000 --row-group-size 2000 --expect-features 3973 --output-dir catalog/wcb-approved-projects/k8s/wcb-refresh-1121
 #
 # This ConfigMap is equivalent to running:
 #   kubectl create configmap wcb-approved-projects-yamls \
@@ -137,7 +137,7 @@ data:
             - |
               set -e
               cng-convert-to-parquet \
-                https://s3-west.nrp-nautilus.io/public-tpl/raw/wcb-approved-projects/ds672.gdb \
+                s3://public-tpl/raw/wcb-approved-projects/ds672.gdb \
                 s3://public-tpl/wcb-approved-projects.parquet \
                 --row-group-size 2000 \
                 --layer ds672 \

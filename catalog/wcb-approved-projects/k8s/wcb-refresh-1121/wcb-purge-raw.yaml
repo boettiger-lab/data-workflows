@@ -1,0 +1,28 @@
+# HAND-ROLLED: the generator emits no raw cleanup (#1121). Removes the staged ds672 once the
+# published outputs pass verify-stac (AGENTS.md Step 1b); its size and SHA-256 are in the STAC.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: wcb-purge-raw-1121
+  namespace: geo-workflows
+  labels: {k8s-app: wcb-purge-raw-1121}
+spec:
+  backoffLimit: 1
+  ttlSecondsAfterFinished: 10800
+  template:
+    metadata: {labels: {k8s-app: wcb-purge-raw-1121}}
+    spec:
+      restartPolicy: Never
+      activeDeadlineSeconds: 600
+      priorityClassName: opportunistic
+      containers:
+      - name: purge
+        image: ghcr.io/boettiger-lab/datasets:0.22.1
+        volumeMounts:
+        - {name: rclone-config, mountPath: /root/.config/rclone, readOnly: true}
+        command: [bash, -c, 'set -euo pipefail; rclone purge nrp:public-tpl/raw/wcb-approved-projects; rclone lsf nrp:public-tpl/raw/ | grep -c wcb || echo gone']
+        resources:
+          requests: {cpu: '1', memory: 512Mi, ephemeral-storage: 1Gi}
+          limits:   {cpu: '1', memory: 512Mi, ephemeral-storage: 1Gi}
+      volumes:
+      - {name: rclone-config, secret: {secretName: rclone-config}}

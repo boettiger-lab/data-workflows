@@ -55,7 +55,7 @@ spec:
         - |
           set -e
           cng-convert-to-parquet \
-            https://s3-west.nrp-nautilus.io/public-tpl/raw/wcb-approved-projects/ds672.gdb \
+            s3://public-tpl/raw/wcb-approved-projects/ds672.gdb \
             s3://public-tpl/wcb-approved-projects.parquet \
             --row-group-size 2000 \
             --layer ds672 \
