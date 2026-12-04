@@ -15,8 +15,8 @@ in `geo-workflows`:
    `kubectl patch --local -f <hex.yaml> --type merge -p '{"spec":{"completions":N,"parallelism":P}}' -o yaml | kubectl apply -n geo-workflows -f -`
 3. `conservation-almanac-2024-sites-repartition.yaml`.
 4. `conservation-almanac-2024-sites-checksums.yaml`.
-5. STAC update through the guard: hex `created`, `cover_frac` column, and the description's
-   "retains 53,191 of 67,428 sites" sentence.
+5. `almanac-publish-stac.yaml` (with `set_stac.py`): edits the live collection through the
+   guard (hex `created`, `cover_frac`, and the description's hex coverage sentence).
 
 Check (MCP): `COUNT(DISTINCT tpl_id)` on the hex is 67,428, and no object under `hex/`
 predates the run.
