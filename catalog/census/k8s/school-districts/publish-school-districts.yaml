@@ -1,0 +1,47 @@
+# HAND-ROLLED: the generator does not write STAC. Publishes the census-2026 school district
+# collections written by gen_school_districts_stac.py, with their default style and thumbnail,
+# and registers each as a child of public-census/catalog.json, through the publish guard (#1114).
+#   python3 catalog/census/k8s/school-districts/gen_school_districts_stac.py /tmp/sd STATS.json
+#   kubectl -n geo-workflows create configmap census-1114-school-districts \
+#     --from-file=<layer>.json=/tmp/sd/<layer>/collection.json \
+#     --from-file=<layer>.README.md=/tmp/sd/<layer>/README.md   (per layer) \
+#     --from-file=AGENTS.md=catalog/portolan/k8s/agents-md-1057/catalog-agents.md \
+#     --from-file=publish.sh=catalog/census/k8s/school-districts/publish.sh \
+#     --from-file=add_child.py=catalog/census/k8s/school-districts/add_child.py \
+#     --from-file=guard.py=scripts/stac-publish-guard.py
+#   LAYERS="scsd elsd" envsubst < publish-school-districts.yaml | kubectl create -f -
+apiVersion: batch/v1
+kind: Job
+metadata:
+  generateName: census-1114-publish-
+  namespace: geo-workflows
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 86400
+  template:
+    spec:
+      restartPolicy: Never
+      activeDeadlineSeconds: 1800
+      priorityClassName: opportunistic
+      automountServiceAccountToken: false
+      containers:
+      - name: publish
+        image: ghcr.io/boettiger-lab/datasets:0.22.1
+        resources:
+          requests: {cpu: '2', memory: 4Gi}
+          limits: {cpu: '2', memory: 4Gi}
+        env:
+        - {name: AWS_ACCESS_KEY_ID, valueFrom: {secretKeyRef: {name: aws, key: AWS_ACCESS_KEY_ID}}}
+        - {name: AWS_SECRET_ACCESS_KEY, valueFrom: {secretKeyRef: {name: aws, key: AWS_SECRET_ACCESS_KEY}}}
+        - {name: AWS_S3_ENDPOINT, value: rook-ceph-rgw-nautiluss3.rook}
+        - {name: AWS_PUBLIC_ENDPOINT, value: s3-west.nrp-nautilus.io}
+        - {name: AWS_HTTPS, value: 'false'}
+        - {name: AWS_VIRTUAL_HOSTING, value: 'FALSE'}
+        - {name: CNG_RCLONE_REMOTE, value: nrp}
+        volumeMounts:
+        - {name: rclone-config, mountPath: /root/.config/rclone, readOnly: true}
+        - {name: in, mountPath: /in, readOnly: true}
+        command: [bash, /in/publish.sh, ${LAYERS}]
+      volumes:
+      - {name: rclone-config, secret: {secretName: rclone-config}}
+      - {name: in, configMap: {name: census-1114-school-districts}}
