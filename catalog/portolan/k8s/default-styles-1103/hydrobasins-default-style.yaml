@@ -1,0 +1,67 @@
+# HAND-ROLLED: the generator does not edit STAC (#1103). Edits the LIVE hydrobasins
+# collection and its four default styles in place with set_styles.py: the outline paint is
+# kept, and each style records why it is one colour (`glen:single_colour_reason`). The
+# thumbnail is not redrawn, as the paint does not change.
+#   kubectl create configmap hydrobasins-style-1103 -n geo-workflows \
+#     --from-file=set_styles.py --dry-run=client -o yaml | kubectl apply -f -
+#   kubectl create -n geo-workflows -f hydrobasins-default-style.yaml
+apiVersion: batch/v1
+kind: Job
+metadata:
+  generateName: hydrobasins-default-style-1103-
+  namespace: geo-workflows
+  labels: {k8s-app: hydrobasins-default-style-1103}
+spec:
+  backoffLimit: 0
+  ttlSecondsAfterFinished: 10800
+  template:
+    metadata: {labels: {k8s-app: hydrobasins-default-style-1103}}
+    spec:
+      restartPolicy: Never
+      activeDeadlineSeconds: 900
+      priorityClassName: opportunistic
+      affinity:
+        nodeAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            nodeSelectorTerms:
+            - {matchExpressions: [{key: feature.node.kubernetes.io/pci-10de.present, operator: NotIn, values: ['true']}]}
+      containers:
+      - name: publish
+        image: ghcr.io/boettiger-lab/datasets:0.22.1
+        volumeMounts:
+        - {name: rclone-config, mountPath: /root/.config/rclone, readOnly: true}
+        - {name: in, mountPath: /in, readOnly: true}
+        command:
+        - bash
+        - -c
+        - |-
+          set -euo pipefail
+          R="--retries 10 --low-level-retries 20 --retries-sleep 20s"
+          D=nrp:public-hydrobasins
+          curl -fsSL https://raw.githubusercontent.com/SchmidtDSE/geo-workflows/main/scripts/stac-publish-guard.py -o /tmp/stac-guard/guard.py --create-dirs
+          guard_stac() {
+            case "$2" in *.json) ;; *) return 0 ;; esac
+            rclone cat "$2" > /tmp/stac-guard/live.json 2>/dev/null || : > /tmp/stac-guard/live.json
+            python3 /tmp/stac-guard/guard.py "$1" /tmp/stac-guard/live.json || exit 1
+          }
+
+          mkdir -p /tmp/styles
+          for s in level-03 level-04 level-05 unified; do
+            rclone copyto $D/styles/$s.json /tmp/styles/$s.json $R
+          done
+          rclone cat $D/collection.json > /tmp/collection.json
+          python3 /in/set_styles.py /tmp/collection.json /tmp/styles
+          guard_stac /tmp/collection.json $D/collection.json
+
+          # The styles first, so the collection never describes a style that is not there yet.
+          for s in level-03 level-04 level-05 unified; do
+            rclone copyto /tmp/styles/$s.json $D/styles/$s.json $R
+          done
+          rclone copyto /tmp/collection.json $D/collection.json $R
+          echo OK
+        resources:
+          requests: {cpu: '1', memory: 1Gi, ephemeral-storage: 1Gi}
+          limits:   {cpu: '1', memory: 1Gi, ephemeral-storage: 1Gi}
+      volumes:
+      - {name: rclone-config, secret: {secretName: rclone-config}}
+      - {name: in, configMap: {name: hydrobasins-style-1103}}
