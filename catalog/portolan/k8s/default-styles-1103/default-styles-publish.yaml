@@ -1,12 +1,18 @@
 # HAND-ROLLED: the generator does not edit STAC (#1103). Makes a considered style the default
 # on two LIVE collections, in place with set_default.py, and redraws each thumbnail from it:
 #   ca30x30/ecoregion             style-ecoregion-ca-ecoregi (exists; 20 ecoregions by CA_Ecoregi)
-#   high-seas/hydrothermal-vents  style-hydrothermal-vents-activity (new; built with
-#     scripts/default-style.py build ... --column activity --kind categorical, colours below)
+#   high-seas/hydrothermal-vents  style-hydrothermal-vents-activity (new), built outside the repo:
+#     scripts/default-style.py build https://s3-west.nrp-nautilus.io/public-high-seas/hydrothermal-vents/collection.json \
+#       --asset hydrothermal-vents-pmtiles --column activity --kind categorical --label activity \
+#       --colors '{"active, confirmed":"#FF6F00","active, inferred":"#FDB462","inactive":"#8C96A0"}' \
+#       --labels '{"active, confirmed":"Active, confirmed","active, inferred":"Active, inferred","inactive":"Inactive"}' \
+#       --tooltip name,activity,max_temperature_c,max_depth_m,tectonic_setting,region,ocean --out <scratch>
+#     then the style's name and asset title set to "Hydrothermal Vents (InterRidge) by activity";
+#     vents-style-asset.json is that build's style-hydrothermal-vents-activity asset.
 # The one-colour styles stay, no longer the default.
 #   kubectl create configmap default-styles-1103 -n geo-workflows \
-#     --from-file=set_default.py --from-file=hydrothermal-vents-activity.json \
-#     --from-file=vents-style-asset.json --dry-run=client -o yaml | kubectl apply -f -
+#     --from-file=set_default.py --from-file=<scratch>/hydrothermal-vents-activity.json \
+#     --from-file=<scratch>/vents-style-asset.json --dry-run=client -o yaml | kubectl apply -f -
 #   kubectl create -n geo-workflows -f default-styles-publish.yaml
 apiVersion: batch/v1
 kind: Job
