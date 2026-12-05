@@ -1,0 +1,102 @@
+# Stage the Ucayali cacao crop-coverage GeoJSON to s3://public-commodities/raw/ (#1120).
+#
+# The raw file ships to the cluster as a gzipped byte blob in the cacao-ucayali-raw ConfigMap,
+# because the Dataverse source download is guestbook-gated and this machine has no NRP S3 write
+# key. Recreate that ConfigMap from the provided source file before applying this job:
+#
+#   gzip -9 -c <source>/03\ cacao_ucayali_v2.json > cacao_ucayali_v2.json.gz
+#   kubectl -n geo-workflows create configmap cacao-ucayali-raw \
+#     --from-file=cacao_ucayali_v2.json.gz=cacao_ucayali_v2.json.gz
+#   kubectl apply -n geo-workflows -f catalog/commodities/k8s/cacao-ucayali/cacao-ucayali-stage-raw.yaml
+#
+# It gunzips the blob, asserts the MD5 that Harvard Dataverse reports (9e44a4aa1927e11f0d3493e7d0094dfa),
+# and copies the file to s3://public-commodities/raw/cacao-ucayali/ before the convert step runs.
+# The gzipped blob (287 KB) is generated at apply time; it is not committed to the repo.
+#
+# Not part of the orchestrator DAG; it must finish before convert.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: cacao-ucayali-stage-raw
+  namespace: geo-workflows
+  labels:
+    k8s-app: cacao-ucayali-stage-raw
+spec:
+  completions: 1
+  parallelism: 1
+  backoffLimit: 2
+  ttlSecondsAfterFinished: 10800
+  template:
+    metadata:
+      labels:
+        k8s-app: cacao-ucayali-stage-raw
+    spec:
+      restartPolicy: Never
+      containers:
+      - name: stage-raw
+        image: ghcr.io/boettiger-lab/datasets:latest
+        imagePullPolicy: Always
+        env:
+        - name: AWS_ACCESS_KEY_ID
+          valueFrom:
+            secretKeyRef:
+              name: aws
+              key: AWS_ACCESS_KEY_ID
+        - name: AWS_SECRET_ACCESS_KEY
+          valueFrom:
+            secretKeyRef:
+              name: aws
+              key: AWS_SECRET_ACCESS_KEY
+        - name: AWS_S3_ENDPOINT
+          value: rook-ceph-rgw-nautiluss3.rook
+        - name: AWS_HTTPS
+          value: 'false'
+        - name: AWS_VIRTUAL_HOSTING
+          value: 'FALSE'
+        resources:
+          requests:
+            cpu: '500m'
+            memory: 1Gi
+          limits:
+            cpu: '600m'
+            memory: 1Gi
+        volumeMounts:
+        - name: rclone-config
+          mountPath: /root/.config/rclone
+          readOnly: true
+        - name: raw
+          mountPath: /raw
+          readOnly: true
+        command: [bash, -c]
+        args:
+        - |
+          set -euo pipefail
+          EXPECT="9e44a4aa1927e11f0d3493e7d0094dfa"
+          DEST="nrp:public-commodities/raw/cacao-ucayali/cacao_ucayali_v2.json"
+          # ConfigMap keys mount as symlinks; rclone copyto rejects a symlink source, so
+          # decompress to a real file first.
+          gunzip -c /raw/cacao_ucayali_v2.json.gz > /tmp/cacao_ucayali_v2.json
+          GOT="$(md5sum /tmp/cacao_ucayali_v2.json | awk '{print $1}')"
+          echo "staged_md5=$GOT expected=$EXPECT"
+          [ "$GOT" = "$EXPECT" ] || { echo "MD5 mismatch"; exit 1; }
+          rclone copyto /tmp/cacao_ucayali_v2.json "$DEST" --s3-no-check-bucket --retries 10
+          python3 - <<'PY'
+          import json, os
+          print("STAGED " + json.dumps({
+              "file": "s3://public-commodities/raw/cacao-ucayali/cacao_ucayali_v2.json",
+              "bytes": os.path.getsize("/tmp/cacao_ucayali_v2.json"),
+              "md5": "9e44a4aa1927e11f0d3493e7d0094dfa",
+              "source": "doi:10.7910/DVN/XMQNC2",
+              "source_version": "3.0",
+              "source_file": "03 cacao_ucayali_v2.json",
+              "accessed": __import__("datetime").date.today().isoformat(),
+          }))
+          PY
+          rm -f /tmp/cacao_ucayali_v2.json
+      volumes:
+      - name: rclone-config
+        secret:
+          secretName: rclone-config
+      - name: raw
+        configMap:
+          name: cacao-ucayali-raw

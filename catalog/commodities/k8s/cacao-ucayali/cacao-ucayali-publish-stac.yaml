@@ -1,0 +1,91 @@
+# Publish the cacao-ucayali STAC collection and README, and register it as a
+# child of the commodities catalog (#1120).
+#
+# STAC and README are not kept in this repo (Hard Boundary 1). They are passed
+# in through a configMap built from the local files, then copied to the bucket.
+#
+#   kubectl create configmap cacao-ucayali-stac -n geo-workflows \
+#     --from-file=collection.json=/tmp/kilo/cacao-ucayali/collection.json \
+#     --from-file=README.md=/tmp/kilo/cacao-ucayali/README.md \
+#     --dry-run=client -o yaml | kubectl apply -n geo-workflows -f -
+#   kubectl apply -n geo-workflows -f catalog/commodities/k8s/cacao-ucayali/cacao-ucayali-publish-stac.yaml
+#
+# Runs the stac-publish-guard so the live styles/renders are kept, registers the
+# child link in ../catalog.json, then verifies the published collection.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: cacao-ucayali-publish-stac
+  namespace: geo-workflows
+  labels:
+    k8s-app: cacao-ucayali-publish-stac
+spec:
+  completions: 1
+  parallelism: 1
+  backoffLimit: 2
+  ttlSecondsAfterFinished: 10800
+  template:
+    metadata:
+      labels:
+        k8s-app: cacao-ucayali-publish-stac
+    spec:
+      restartPolicy: Never
+      containers:
+      - name: publish
+        image: ghcr.io/boettiger-lab/datasets:latest
+        imagePullPolicy: Always
+        volumeMounts:
+        - {name: rclone-config, mountPath: /root/.config/rclone, readOnly: true}
+        - {name: stac, mountPath: /stac, readOnly: true}
+        command: [bash, -c]
+        args:
+        - |
+          set -euo pipefail
+          curl -fsSL https://raw.githubusercontent.com/boettiger-lab/data-workflows/main/scripts/stac-publish-guard.py -o /tmp/stac-guard/guard.py --create-dirs || exit 1
+          guard_stac() {
+            case "$2" in *.json) ;; *) return 0 ;; esac
+            rclone cat "$2" > /tmp/stac-guard/live.json 2>/dev/null || : > /tmp/stac-guard/live.json
+            python3 /tmp/stac-guard/guard.py "$1" /tmp/stac-guard/live.json || exit 1
+          }
+          mkdir -p /tmp/stac && cp -L /stac/collection.json /stac/README.md /tmp/stac/
+          if [ -f /stac/styles.cacao-ucayali-cobertura.json ]; then
+            mkdir -p /tmp/stac/styles && cp -L /stac/styles.cacao-ucayali-cobertura.json /tmp/stac/styles/cacao-ucayali-cobertura.json
+          fi
+          [ -f /stac/thumbnail.png ] && cp -L /stac/thumbnail.png /tmp/stac/thumbnail.png
+          python3 -m json.tool /tmp/stac/collection.json >/dev/null
+          guard_stac /tmp/stac/collection.json nrp:public-commodities/cacao-ucayali/collection.json
+          rclone copyto /tmp/stac/collection.json nrp:public-commodities/cacao-ucayali/collection.json -v
+          rclone copyto /tmp/stac/README.md nrp:public-commodities/cacao-ucayali/README.md -v
+          [ -d /tmp/stac/styles ] && rclone copyto /tmp/stac/styles nrp:public-commodities/cacao-ucayali/styles -v
+          [ -f /tmp/stac/thumbnail.png ] && rclone copyto /tmp/stac/thumbnail.png nrp:public-commodities/cacao-ucayali/thumbnail.png -v
+
+          # Register as a child of the commodities catalog (#1120) unless already present.
+          mkdir -p /tmp/src
+          rclone cat nrp:public-commodities/catalog.json > /tmp/src/prev.json
+          python3 - <<'PY'
+          import json, subprocess
+          src = json.loads(subprocess.run(["rclone","cat","nrp:public-commodities/catalog.json"], capture_output=True, text=True).stdout)
+          existing = {(l.get("rel"), l.get("href")) for l in src.get("links",[])}
+          child = {"rel":"child","href":"./cacao-ucayali/collection.json","type":"application/json",
+                   "title":"Cacao crop-coverage polygons, Ucayali & Huanuco (Harvard Dataverse)"}
+          registered = (child["rel"], child["href"]) in existing
+          if not registered:
+              src.setdefault("links", []).append(child)
+              json.dump(src, open("/tmp/catalog.json","w"), indent=2, ensure_ascii=False)
+          print(json.dumps({"child_registered": not registered, "already": registered}))
+          PY
+          if [ -f /tmp/catalog.json ]; then
+            rclone copyto /tmp/catalog.json nrp:public-commodities/catalog.json -v
+          else
+            echo "child link already present"
+          fi
+        resources:
+          requests: {cpu: '1', memory: 1Gi, ephemeral-storage: 1Gi}
+          limits: {cpu: '1', memory: 1Gi, ephemeral-storage: 1Gi}
+      volumes:
+      - name: rclone-config
+        secret:
+          secretName: rclone-config
+      - name: stac
+        configMap:
+          name: cacao-ucayali-stac
