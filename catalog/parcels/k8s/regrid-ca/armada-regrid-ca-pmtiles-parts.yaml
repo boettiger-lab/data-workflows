@@ -3,6 +3,7 @@
 #   - setup-bucket removed: it sets public-read + CORS, never on a private bucket
 #   - RCLONE_S3_NO_CHECK_BUCKET=true: rclone's pre-upload CreateBucket is denied to a scoped key
 #     (no bucket-create right by design), which failed every upload (datasets#373)
+#   - parts: z13-16, no feature dropping, tooltip fields only (datasets#383, #1104)
 queue: cboettig
 jobSetId: regrid-ca-pmtiles-parts
 jobs:
@@ -63,7 +64,7 @@ jobs:
           rclone copyto /tmp/$PART.empty nrp:private-parcels-data/regrid-ca/pmtiles-parts/$PART.empty
           exit 0
         fi
-        ogr2ogr -wrapdateline -datelineoffset 15 -f GeoJSONSeq /tmp/$PART.geojsonl /tmp/$PART.parquet
+        ogr2ogr -wrapdateline -datelineoffset 15 -f GeoJSONSeq -select _cng_fid,parcelnumb,address,owner,owntype,usedesc,zoning_description,gisacre,yearbuilt,landval,improvval,saledate,saleprice /tmp/$PART.geojsonl /tmp/$PART.parquet
         rm /tmp/$PART.parquet
         # TIPPECANOE_MAX_THREADS must be a power of 2; Kubernetes nodes can expose
         # non-power-of-2 logical CPU counts which triggers an internal assertion
@@ -82,9 +83,9 @@ jobs:
         # container's default soft nofile limit (often 1024) and aborts with
         # "Too many open files". `|| true` keeps going if the limit can't be raised.
         ulimit -n 65536 || true
-        # -r1 and the drop flags match the single-pod job (#319). -Z: the parts build
-        # only the high zooms; the overview pod builds the rest (#83).
-        tippecanoe -o /tmp/$PART.pmtiles -l $DATASET -r1 --coalesce-densest-as-needed --drop-densest-as-needed --force -Z 7 -z 14 /tmp/$PART.geojsonl
+        # Lossless: -r1 and no size or feature limit, so no tile drops a parcel; tiny
+        # parcels are kept as drawn, not merged into dust (#1104).
+        tippecanoe -o /tmp/$PART.pmtiles -l $DATASET -r1 --no-feature-limit --no-tile-size-limit --no-tiny-polygon-reduction --force -Z 13 -z 16 /tmp/$PART.geojsonl
         rclone copyto /tmp/$PART.pmtiles nrp:private-parcels-data/regrid-ca/pmtiles-parts/$PART.pmtiles
       resources:
         requests:
@@ -156,7 +157,7 @@ jobs:
           rclone copyto /tmp/$PART.empty nrp:private-parcels-data/regrid-ca/pmtiles-parts/$PART.empty
           exit 0
         fi
-        ogr2ogr -wrapdateline -datelineoffset 15 -f GeoJSONSeq /tmp/$PART.geojsonl /tmp/$PART.parquet
+        ogr2ogr -wrapdateline -datelineoffset 15 -f GeoJSONSeq -select _cng_fid,parcelnumb,address,owner,owntype,usedesc,zoning_description,gisacre,yearbuilt,landval,improvval,saledate,saleprice /tmp/$PART.geojsonl /tmp/$PART.parquet
         rm /tmp/$PART.parquet
         # TIPPECANOE_MAX_THREADS must be a power of 2; Kubernetes nodes can expose
         # non-power-of-2 logical CPU counts which triggers an internal assertion
@@ -175,9 +176,9 @@ jobs:
         # container's default soft nofile limit (often 1024) and aborts with
         # "Too many open files". `|| true` keeps going if the limit can't be raised.
         ulimit -n 65536 || true
-        # -r1 and the drop flags match the single-pod job (#319). -Z: the parts build
-        # only the high zooms; the overview pod builds the rest (#83).
-        tippecanoe -o /tmp/$PART.pmtiles -l $DATASET -r1 --coalesce-densest-as-needed --drop-densest-as-needed --force -Z 7 -z 14 /tmp/$PART.geojsonl
+        # Lossless: -r1 and no size or feature limit, so no tile drops a parcel; tiny
+        # parcels are kept as drawn, not merged into dust (#1104).
+        tippecanoe -o /tmp/$PART.pmtiles -l $DATASET -r1 --no-feature-limit --no-tile-size-limit --no-tiny-polygon-reduction --force -Z 13 -z 16 /tmp/$PART.geojsonl
         rclone copyto /tmp/$PART.pmtiles nrp:private-parcels-data/regrid-ca/pmtiles-parts/$PART.pmtiles
       resources:
         requests:
@@ -249,7 +250,7 @@ jobs:
           rclone copyto /tmp/$PART.empty nrp:private-parcels-data/regrid-ca/pmtiles-parts/$PART.empty
           exit 0
         fi
-        ogr2ogr -wrapdateline -datelineoffset 15 -f GeoJSONSeq /tmp/$PART.geojsonl /tmp/$PART.parquet
+        ogr2ogr -wrapdateline -datelineoffset 15 -f GeoJSONSeq -select _cng_fid,parcelnumb,address,owner,owntype,usedesc,zoning_description,gisacre,yearbuilt,landval,improvval,saledate,saleprice /tmp/$PART.geojsonl /tmp/$PART.parquet
         rm /tmp/$PART.parquet
         # TIPPECANOE_MAX_THREADS must be a power of 2; Kubernetes nodes can expose
         # non-power-of-2 logical CPU counts which triggers an internal assertion
@@ -268,9 +269,9 @@ jobs:
         # container's default soft nofile limit (often 1024) and aborts with
         # "Too many open files". `|| true` keeps going if the limit can't be raised.
         ulimit -n 65536 || true
-        # -r1 and the drop flags match the single-pod job (#319). -Z: the parts build
-        # only the high zooms; the overview pod builds the rest (#83).
-        tippecanoe -o /tmp/$PART.pmtiles -l $DATASET -r1 --coalesce-densest-as-needed --drop-densest-as-needed --force -Z 7 -z 14 /tmp/$PART.geojsonl
+        # Lossless: -r1 and no size or feature limit, so no tile drops a parcel; tiny
+        # parcels are kept as drawn, not merged into dust (#1104).
+        tippecanoe -o /tmp/$PART.pmtiles -l $DATASET -r1 --no-feature-limit --no-tile-size-limit --no-tiny-polygon-reduction --force -Z 13 -z 16 /tmp/$PART.geojsonl
         rclone copyto /tmp/$PART.pmtiles nrp:private-parcels-data/regrid-ca/pmtiles-parts/$PART.pmtiles
       resources:
         requests:
@@ -342,7 +343,7 @@ jobs:
           rclone copyto /tmp/$PART.empty nrp:private-parcels-data/regrid-ca/pmtiles-parts/$PART.empty
           exit 0
         fi
-        ogr2ogr -wrapdateline -datelineoffset 15 -f GeoJSONSeq /tmp/$PART.geojsonl /tmp/$PART.parquet
+        ogr2ogr -wrapdateline -datelineoffset 15 -f GeoJSONSeq -select _cng_fid,parcelnumb,address,owner,owntype,usedesc,zoning_description,gisacre,yearbuilt,landval,improvval,saledate,saleprice /tmp/$PART.geojsonl /tmp/$PART.parquet
         rm /tmp/$PART.parquet
         # TIPPECANOE_MAX_THREADS must be a power of 2; Kubernetes nodes can expose
         # non-power-of-2 logical CPU counts which triggers an internal assertion
@@ -361,9 +362,9 @@ jobs:
         # container's default soft nofile limit (often 1024) and aborts with
         # "Too many open files". `|| true` keeps going if the limit can't be raised.
         ulimit -n 65536 || true
-        # -r1 and the drop flags match the single-pod job (#319). -Z: the parts build
-        # only the high zooms; the overview pod builds the rest (#83).
-        tippecanoe -o /tmp/$PART.pmtiles -l $DATASET -r1 --coalesce-densest-as-needed --drop-densest-as-needed --force -Z 7 -z 14 /tmp/$PART.geojsonl
+        # Lossless: -r1 and no size or feature limit, so no tile drops a parcel; tiny
+        # parcels are kept as drawn, not merged into dust (#1104).
+        tippecanoe -o /tmp/$PART.pmtiles -l $DATASET -r1 --no-feature-limit --no-tile-size-limit --no-tiny-polygon-reduction --force -Z 13 -z 16 /tmp/$PART.geojsonl
         rclone copyto /tmp/$PART.pmtiles nrp:private-parcels-data/regrid-ca/pmtiles-parts/$PART.pmtiles
       resources:
         requests:
@@ -435,7 +436,7 @@ jobs:
           rclone copyto /tmp/$PART.empty nrp:private-parcels-data/regrid-ca/pmtiles-parts/$PART.empty
           exit 0
         fi
-        ogr2ogr -wrapdateline -datelineoffset 15 -f GeoJSONSeq /tmp/$PART.geojsonl /tmp/$PART.parquet
+        ogr2ogr -wrapdateline -datelineoffset 15 -f GeoJSONSeq -select _cng_fid,parcelnumb,address,owner,owntype,usedesc,zoning_description,gisacre,yearbuilt,landval,improvval,saledate,saleprice /tmp/$PART.geojsonl /tmp/$PART.parquet
         rm /tmp/$PART.parquet
         # TIPPECANOE_MAX_THREADS must be a power of 2; Kubernetes nodes can expose
         # non-power-of-2 logical CPU counts which triggers an internal assertion
@@ -454,9 +455,9 @@ jobs:
         # container's default soft nofile limit (often 1024) and aborts with
         # "Too many open files". `|| true` keeps going if the limit can't be raised.
         ulimit -n 65536 || true
-        # -r1 and the drop flags match the single-pod job (#319). -Z: the parts build
-        # only the high zooms; the overview pod builds the rest (#83).
-        tippecanoe -o /tmp/$PART.pmtiles -l $DATASET -r1 --coalesce-densest-as-needed --drop-densest-as-needed --force -Z 7 -z 14 /tmp/$PART.geojsonl
+        # Lossless: -r1 and no size or feature limit, so no tile drops a parcel; tiny
+        # parcels are kept as drawn, not merged into dust (#1104).
+        tippecanoe -o /tmp/$PART.pmtiles -l $DATASET -r1 --no-feature-limit --no-tile-size-limit --no-tiny-polygon-reduction --force -Z 13 -z 16 /tmp/$PART.geojsonl
         rclone copyto /tmp/$PART.pmtiles nrp:private-parcels-data/regrid-ca/pmtiles-parts/$PART.pmtiles
       resources:
         requests:
@@ -528,7 +529,7 @@ jobs:
           rclone copyto /tmp/$PART.empty nrp:private-parcels-data/regrid-ca/pmtiles-parts/$PART.empty
           exit 0
         fi
-        ogr2ogr -wrapdateline -datelineoffset 15 -f GeoJSONSeq /tmp/$PART.geojsonl /tmp/$PART.parquet
+        ogr2ogr -wrapdateline -datelineoffset 15 -f GeoJSONSeq -select _cng_fid,parcelnumb,address,owner,owntype,usedesc,zoning_description,gisacre,yearbuilt,landval,improvval,saledate,saleprice /tmp/$PART.geojsonl /tmp/$PART.parquet
         rm /tmp/$PART.parquet
         # TIPPECANOE_MAX_THREADS must be a power of 2; Kubernetes nodes can expose
         # non-power-of-2 logical CPU counts which triggers an internal assertion
@@ -547,9 +548,9 @@ jobs:
         # container's default soft nofile limit (often 1024) and aborts with
         # "Too many open files". `|| true` keeps going if the limit can't be raised.
         ulimit -n 65536 || true
-        # -r1 and the drop flags match the single-pod job (#319). -Z: the parts build
-        # only the high zooms; the overview pod builds the rest (#83).
-        tippecanoe -o /tmp/$PART.pmtiles -l $DATASET -r1 --coalesce-densest-as-needed --drop-densest-as-needed --force -Z 7 -z 14 /tmp/$PART.geojsonl
+        # Lossless: -r1 and no size or feature limit, so no tile drops a parcel; tiny
+        # parcels are kept as drawn, not merged into dust (#1104).
+        tippecanoe -o /tmp/$PART.pmtiles -l $DATASET -r1 --no-feature-limit --no-tile-size-limit --no-tiny-polygon-reduction --force -Z 13 -z 16 /tmp/$PART.geojsonl
         rclone copyto /tmp/$PART.pmtiles nrp:private-parcels-data/regrid-ca/pmtiles-parts/$PART.pmtiles
       resources:
         requests:
@@ -621,7 +622,7 @@ jobs:
           rclone copyto /tmp/$PART.empty nrp:private-parcels-data/regrid-ca/pmtiles-parts/$PART.empty
           exit 0
         fi
-        ogr2ogr -wrapdateline -datelineoffset 15 -f GeoJSONSeq /tmp/$PART.geojsonl /tmp/$PART.parquet
+        ogr2ogr -wrapdateline -datelineoffset 15 -f GeoJSONSeq -select _cng_fid,parcelnumb,address,owner,owntype,usedesc,zoning_description,gisacre,yearbuilt,landval,improvval,saledate,saleprice /tmp/$PART.geojsonl /tmp/$PART.parquet
         rm /tmp/$PART.parquet
         # TIPPECANOE_MAX_THREADS must be a power of 2; Kubernetes nodes can expose
         # non-power-of-2 logical CPU counts which triggers an internal assertion
@@ -640,9 +641,9 @@ jobs:
         # container's default soft nofile limit (often 1024) and aborts with
         # "Too many open files". `|| true` keeps going if the limit can't be raised.
         ulimit -n 65536 || true
-        # -r1 and the drop flags match the single-pod job (#319). -Z: the parts build
-        # only the high zooms; the overview pod builds the rest (#83).
-        tippecanoe -o /tmp/$PART.pmtiles -l $DATASET -r1 --coalesce-densest-as-needed --drop-densest-as-needed --force -Z 7 -z 14 /tmp/$PART.geojsonl
+        # Lossless: -r1 and no size or feature limit, so no tile drops a parcel; tiny
+        # parcels are kept as drawn, not merged into dust (#1104).
+        tippecanoe -o /tmp/$PART.pmtiles -l $DATASET -r1 --no-feature-limit --no-tile-size-limit --no-tiny-polygon-reduction --force -Z 13 -z 16 /tmp/$PART.geojsonl
         rclone copyto /tmp/$PART.pmtiles nrp:private-parcels-data/regrid-ca/pmtiles-parts/$PART.pmtiles
       resources:
         requests:
@@ -714,7 +715,7 @@ jobs:
           rclone copyto /tmp/$PART.empty nrp:private-parcels-data/regrid-ca/pmtiles-parts/$PART.empty
           exit 0
         fi
-        ogr2ogr -wrapdateline -datelineoffset 15 -f GeoJSONSeq /tmp/$PART.geojsonl /tmp/$PART.parquet
+        ogr2ogr -wrapdateline -datelineoffset 15 -f GeoJSONSeq -select _cng_fid,parcelnumb,address,owner,owntype,usedesc,zoning_description,gisacre,yearbuilt,landval,improvval,saledate,saleprice /tmp/$PART.geojsonl /tmp/$PART.parquet
         rm /tmp/$PART.parquet
         # TIPPECANOE_MAX_THREADS must be a power of 2; Kubernetes nodes can expose
         # non-power-of-2 logical CPU counts which triggers an internal assertion
@@ -733,9 +734,9 @@ jobs:
         # container's default soft nofile limit (often 1024) and aborts with
         # "Too many open files". `|| true` keeps going if the limit can't be raised.
         ulimit -n 65536 || true
-        # -r1 and the drop flags match the single-pod job (#319). -Z: the parts build
-        # only the high zooms; the overview pod builds the rest (#83).
-        tippecanoe -o /tmp/$PART.pmtiles -l $DATASET -r1 --coalesce-densest-as-needed --drop-densest-as-needed --force -Z 7 -z 14 /tmp/$PART.geojsonl
+        # Lossless: -r1 and no size or feature limit, so no tile drops a parcel; tiny
+        # parcels are kept as drawn, not merged into dust (#1104).
+        tippecanoe -o /tmp/$PART.pmtiles -l $DATASET -r1 --no-feature-limit --no-tile-size-limit --no-tiny-polygon-reduction --force -Z 13 -z 16 /tmp/$PART.geojsonl
         rclone copyto /tmp/$PART.pmtiles nrp:private-parcels-data/regrid-ca/pmtiles-parts/$PART.pmtiles
       resources:
         requests:
