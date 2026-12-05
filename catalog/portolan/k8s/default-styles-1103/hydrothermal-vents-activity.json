@@ -1,0 +1,81 @@
+{
+  "version": 8,
+  "name": "Hydrothermal Vents (InterRidge) by activity",
+  "sources": {
+    "data": {
+      "type": "vector",
+      "url": "pmtiles://../../hydrothermal-vents.pmtiles"
+    }
+  },
+  "layers": [
+    {
+      "id": "hydrothermal-vents-circle",
+      "type": "circle",
+      "source": "data",
+      "source-layer": "hydrothermal-vents",
+      "paint": {
+        "circle-color": [
+          "case",
+          [
+            "!",
+            [
+              "has",
+              "activity"
+            ]
+          ],
+          "#cccccc",
+          [
+            "match",
+            [
+              "to-string",
+              [
+                "get",
+                "activity"
+              ]
+            ],
+            "active, confirmed",
+            "#FF6F00",
+            "active, inferred",
+            "#FDB462",
+            "inactive",
+            "#8C96A0",
+            "#cccccc"
+          ]
+        ],
+        "circle-radius": 4,
+        "circle-stroke-color": "#ffffff",
+        "circle-stroke-width": 0.6
+      }
+    }
+  ],
+  "metadata": {
+    "description": "Features coloured by activity, 3 values. Activity separates vent fields seen venting from those inferred from plume or chemical signals and from inactive ones.",
+    "glen:legend": {
+      "type": "categorical",
+      "label": "activity",
+      "classes": [
+        {
+          "label": "Active, confirmed",
+          "color": "#FF6F00"
+        },
+        {
+          "label": "Active, inferred",
+          "color": "#FDB462"
+        },
+        {
+          "label": "Inactive",
+          "color": "#8C96A0"
+        }
+      ]
+    },
+    "glen:tooltip_fields": [
+      "name",
+      "activity",
+      "max_temperature_c",
+      "max_depth_m",
+      "tectonic_setting",
+      "region",
+      "ocean"
+    ]
+  }
+}
